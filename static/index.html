@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<!--
+  축제 방문객용 안내 챗봇 화면.
+
+  HTML·CSS·JS 를 이 파일 하나에 둔 정적 화면임 (바닐라 JS, 프레임워크·빌드 도구 없음).
+  Flask 가 / 로 내려 주고(app.index), 글꼴은 같은 서버의 /static/... 에서 받음 (외부 CDN 없음).
+  답변·질문은 항상 textContent 로 넣어 HTML 로 해석하지 않음 (스크립트 삽입 방지).
+
+  [1] 화면 구성
+      - 머리글: 축제 이름(short_name, 없으면 name) + "새 대화" 버튼
+          - 축제 설정에 logo 가 있으면 이름 대신 축제 로고를 보여 줌
+          - "새 대화" = 새 UUID 로 대화를 처음부터 시작
+      - 연락처 줄: staff_contact + emergency_contacts 를 "이름 번호" 로 나열
+          - 번호만 보여 주고 링크를 걸지 않음 (눌러도 전화 앱·다른 페이지로 넘어가지 않음)
+          - 번호가 빈 항목은 숨기고, 남는 항목이 없으면 줄 전체를 숨김
+          - 세션을 열 때 한 번 받음 → 어드민에서 바꾼 연락처는 새로고침해야 보임
+      - 대화 영역: 첫 인사(welcome) → 이전 대화(직전 10턴, app.SHOWN_TURNS) → 빠른 질문 칩(quick_questions)
+      - 답변 말풍선: token 이벤트 글자를 오는 대로 채우고, done 이벤트를 받으면 아래를 차례로 붙임
+          참고 자료     검색 1·2위 근거의 제목(쪽). 나머지는 로그 source_doc_ids 에만 남음
+          연결 페이지   linked_page 가 http(s) 주소일 때만 새 탭 링크. 글자는 linked_label,
+                        없으면 "축제 페이지에서 자세히 보기"
+          피드백        해결됐어요 / 아니요. message_id·handling_type 이 있을 때만 (되묻기·대체 문구는 없음)
+          칩            서버가 준 chips (위치 선택, 대체 문구의 빠른 질문 등). 누르면 그 글을 질문으로 보냄
+      - LLM 이 쓴 마크다운 굵게(**)와 줄 끝 공백은 지우고 보여 줌 (tidy)
+      - 입력창
+          - 300자 제한 (textarea maxlength, 서버도 300자 검사). 250자부터 글자 수 표시
+          - Enter 보내기, Shift+Enter 줄바꿈. 한글 조합 중(isComposing)에는 보내지 않음
+          - 답변을 받는 동안에는 보내기 버튼·칩을 막음 (busy)
+      - 오류 표시: 첫 연결 실패, 서버 오류 응답, done 없이 끊긴 답변을 각각 말풍선 문구로 알림
+      - 디자인
+          - 테두리 없이 배경색 차이와 옅은 그림자로만 구획을 나눔
+          - 포인트 색은 하나 (--primary, #3182F6). 축제가 바뀌어도 같음
+            → 색을 바꾸려면 :root 의 --primary 한 곳만 고침 (어드민은 private/admin.html 의 --primary 를 따로 고침)
+          - 글꼴: static/fonts/ 의 Pretendard 경량판 (자주 쓰는 한글 2,350자, 굵기 400·600·700)
+            SIL OFL 라이선스라 같은 폴더의 LICENSE.txt 를 함께 둠. 경량판에 없는 글자는 시스템 글꼴로 보임
+      - 축제 설정을 화면에 적용하는 곳은 applyFestival() 하나
+  [2] 부르는 API
+      경로                 요청 본문(JSON)                               응답
+      POST /api/session    {"session_uuid": 저장한 UUID 또는 null}       {"session_uuid", "history", "festival"}
+      POST /api/chat       {"session_uuid", "message"}                   SSE (event: token 여러 번, done 1번)
+      POST /api/feedback   {"session_uuid", "message_id", "resolved"}    {"ok": true}
+      - /api/session: 저장한 UUID 가 지금 활성 축제의 세션이면 이어 쓰고(history 포함), 아니면 새로 발급함
+        "새 대화" 버튼은 null 로 부름. festival 에는 화면용 축제 설정만 담김 (app.PUBLIC_KEYS)
+      - /api/chat: EventSource 는 POST 를 못 쓰므로 fetch 응답 본문을 직접 읽어 빈 줄 단위로 나눔
+        이벤트 형식은 chat.py 머리 주석 [2]
+          400 + code "invalid_session"   세션 만료(어드민이 축제를 바꿈 등) → 새 세션을 받아 같은 질문을 한 번 다시 보냄
+          그 밖의 400                    서버가 준 error 문구를 그대로 보여 줌
+          그 밖의 실패 응답              "서버 오류가 났어요" 문구
+      - /api/feedback: 다시 누르면 덮어씀. 실패하면 버튼을 다시 켬
+      - 모두 인증 없는 공개 API. 전체 API 목록은 app.py 머리 주석 [5]
+  [3] 브라우저 저장값
+      - localStorage "chatbot_session_uuid" (STORAGE_KEY) 하나만 씀: 대화 세션 UUID
+      - 새로고침하면 이 UUID 로 /api/session 을 불러 같은 대화를 이어 보여 줌
+      - 사생활 보호 모드 등으로 localStorage 가 막히면 저장 없이 동작 → 새로고침할 때마다 새 대화
+      - 쿠키·sessionStorage 는 쓰지 않음. 대화 내용은 서버 DB(messages 표)에만 남음 (db.py 머리 주석 [1])
+
+  참고:
+      - 질문 1건 처리 흐름: chat.py 머리 주석 [1]
+      - 축제 설정 키(welcome, quick_questions, staff_contact, logo 등): app.py 머리 주석 [7]
+      - 이 주석은 meta charset 뒤에 둠 (charset 선언은 문서 앞 1024바이트 안에 있어야 함)
+-->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- iOS 사파리가 답변 속 전화번호를 저절로 전화 링크로 바꾸지 않게 함 -->
+<meta name="format-detection" content="telephone=no">
+<title>축제 안내 챗봇</title>
+<style>
+  /* 글꼴: Pretendard 경량판 (static/fonts/, SIL OFL). 자주 쓰는 한글 2,350자만 담아 드문 글자는 시스템 글꼴로 보임
+     font-display: swap → 글꼴을 받기 전에도 글자를 바로 보여 줌 */
+  @font-face { font-family: "Pretendard"; font-weight: 400; font-display: swap;
+               src: url("/static/fonts/Pretendard-Regular.subset.woff2") format("woff2"); }
+  @font-face { font-family: "Pretendard"; font-weight: 600; font-display: swap;
+               src: url("/static/fonts/Pretendard-SemiBold.subset.woff2") format("woff2"); }
+  @font-face { font-family: "Pretendard"; font-weight: 700; font-display: swap;
+               src: url("/static/fonts/Pretendard-Bold.subset.woff2") format("woff2"); }
+
+  /* 디자인: 테두리(border) 없이 배경색 차이와 옅은 그림자로만 구획을 나눔
+     포인트 색(--primary) 하나. 축제가 바뀌어도 그대로 */
+  :root {
+    --primary: #3182F6;       /* 포인트 색 */
+    --bg: #F2F4F6;            /* 채팅 영역 배경 */
+    --surface: #FFFFFF;       /* 머리글·말풍선·칩·입력창 */
+    --fill: #F2F4F6;          /* 흰 면 위의 회색 면 (연락처 카드, 작은 버튼) */
+    --fill-hover: #E5E8EB;
+    --text: #333D4B;
+    --muted: #8B95A1;
+    --shadow: 0 1px 3px rgba(0, 0, 0, .05);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: Pretendard, -apple-system, BlinkMacSystemFont, system-ui,
+                 "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  button { font: inherit; border: 0; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .app {
+    display: flex; flex-direction: column;
+    height: 100vh; height: 100dvh;
+    max-width: 640px; margin: 0 auto;
+  }
+
+  /* ---------- 머리글 + 연락처 ---------- */
+  header {
+    padding: 12px 16px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .bar { display: flex; align-items: center; gap: 10px; }
+  #festival-logo { height: 28px; }
+  .bar h1 { flex: 1; margin: 0; font-size: 16px; font-weight: 700; color: var(--text); }
+  .bar button {
+    border-radius: 999px;
+    background: var(--fill); color: var(--text);
+    padding: 6px 12px; font-size: 13px;
+  }
+  .bar button:hover { background: var(--fill-hover); }
+
+  .contacts {
+    margin-top: 10px; padding: 8px 12px;
+    border-radius: 12px; background: var(--fill);
+    font-size: 13px; color: var(--muted);
+  }
+  .contacts b { color: var(--text); font-weight: 600; }
+  /* 항목마다 앞에 구분선(|)을 그림. 좁은 화면에서 줄이 바뀌면 줄 맨 앞에도 구분선이 생기므로
+     목록을 왼쪽으로 17px(구분선 1px + 좌우 여백 8px씩) 당기고 그만큼 잘라 냄 */
+  #contact-list {
+    display: flex; flex-wrap: wrap;
+    margin-left: -17px;
+    clip-path: inset(0 0 0 17px);
+  }
+  #contact-list span { white-space: nowrap; }
+  #contact-list span::before {
+    content: ""; display: inline-block; vertical-align: middle;
+    width: 1px; height: 10px; margin: 0 8px;
+    background: #D1D6DB;
+  }
+
+  /* ---------- 말풍선 ---------- */
+  #messages {
+    flex: 1; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 16px;
+  }
+  .msg {
+    max-width: 85%;
+    padding: 10px 14px; border-radius: 18px;
+    word-break: keep-all;          /* 한글을 낱말 중간에서 줄바꿈하지 않음 */
+    overflow-wrap: break-word;     /* 아주 긴 낱말(주소 등)만 잘라서 넘김 */
+  }
+  .msg .text { white-space: pre-wrap; }
+  /* 말하는 쪽 아래 모서리만 덜 둥글게 해서 방향을 보여 줌 */
+  .msg.user {
+    align-self: flex-end;
+    background: var(--primary); color: #fff;
+    border-bottom-right-radius: 4px;
+  }
+  .msg.bot {
+    align-self: flex-start;
+    background: var(--surface); box-shadow: var(--shadow);
+    border-bottom-left-radius: 4px;
+  }
+  .msg.bot .text:empty::after { content: "답변을 준비하고 있어요…"; color: var(--muted); }
+
+  .meta { margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .meta a {
+    display: inline-block; margin-top: 6px;
+    padding: 6px 12px; border-radius: 12px;
+    background: var(--fill); color: var(--primary);
+    font-weight: 600; text-decoration: none;
+  }
+  .meta a:hover { background: var(--fill-hover); }
+  .feedback { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .feedback button {
+    border-radius: 999px;
+    background: var(--fill); color: var(--text);
+    padding: 4px 10px; font-size: 12px;
+  }
+  .feedback button:hover:not(:disabled) { background: var(--fill-hover); }
+
+  /* ---------- 칩 (빠른 질문 등) ---------- */
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; align-self: flex-start; max-width: 100%; }
+  .chips button {
+    border-radius: 20px;
+    background: var(--surface); color: var(--text); box-shadow: var(--shadow);
+    padding: 8px 14px; font-size: 14px;
+  }
+  .chips button:hover:not(:disabled) { background: var(--fill-hover); }
+
+  /* ---------- 입력창: 흰색 캡슐 하나로 묶어 화면 아래에 띄움 ---------- */
+  form {
+    display: flex; align-items: flex-end; gap: 8px;
+    margin: 4px 12px calc(12px + env(safe-area-inset-bottom));
+    padding: 6px 6px 6px 18px;
+    border-radius: 24px;
+    background: var(--surface);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .08);
+  }
+  form:focus-within { box-shadow: 0 2px 12px rgba(0, 0, 0, .14); }
+  .input { flex: 1; display: flex; flex-direction: column; }
+  textarea {
+    width: 100%; max-height: 120px; resize: none;
+    border: 0; outline: none; background: transparent; color: var(--text);
+    padding: 7px 0;
+    overflow-y: auto;
+    word-break: keep-all;
+    font: inherit; font-size: 16px;          /* 16px 미만이면 iOS 가 입력할 때 화면을 확대함 */
+  }
+  textarea::placeholder { color: var(--muted); }
+  .counter { align-self: flex-end; font-size: 11px; color: var(--muted); }
+  form button {
+    flex: none;
+    display: grid; place-items: center;
+    width: 38px; height: 38px; border-radius: 50%;
+    background: var(--primary); color: #fff;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="bar">
+      <img id="festival-logo" alt="" hidden>
+      <h1 id="title">축제 안내 챗봇</h1>
+      <button type="button" id="new-chat">새 대화</button>
+    </div>
+    <div class="contacts" id="contacts" aria-label="연락처" hidden>
+      <div id="contact-list"></div>
+    </div>
+  </header>
+  <main id="messages" role="log" aria-live="polite"></main>
+  <form id="form">
+    <div class="input">
+      <textarea id="input" rows="1" maxlength="300" placeholder="궁금한 점을 물어보세요" aria-label="질문"></textarea>
+      <span class="counter" id="counter" hidden></span>
+    </div>
+    <button type="submit" id="send" aria-label="보내기">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+    </button>
+  </form>
+</div>
+
+<script>
+// 방문객 챗봇 화면 동작. 화면 구성·API·저장값은 파일 머리 주석 [1]~[3]
+const STORAGE_KEY = "chatbot_session_uuid";   // localStorage 키 (머리 주석 [3])
+const MAX_CHARS = 300;                        // 서버 app.MAX_QUESTION_CHARS 와 같은 값
+const SHOW_COUNTER_FROM = 250;  // 글자 수는 한도에 가까워졌을 때만 보여 줌
+const $ = (id) => document.getElementById(id);
+
+let sessionUuid = null;
+let busy = false;           // 답변을 받는 중에는 새 질문을 막음
+let infoDesk = "현장 안내처"; // '아니요' 피드백 뒤 안내할 곳 (축제 설정 info_desk, 없으면 이 값)
+
+// 메시지를 사용자에게 그대로 보여 줄 오류. 그 밖의 오류는 "연결이 끊겼어요" 문구로 바꿈
+class ShownError extends Error {}
+
+// ---------- 세션 ----------
+
+// reuse=true 면 저장해 둔 UUID 를 보내 이어 쓰기를 요청함. 서버가 유효하면 그대로, 아니면 새로 발급
+async function openSession(reuse) {
+  const res = await fetch("/api/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_uuid: reuse ? loadUuid() : null }),
+  });
+  const data = await res.json();
+  sessionUuid = data.session_uuid;
+  saveUuid(sessionUuid);
+  applyFestival(data.festival);
+  return data;
+}
+
+// 화면을 새로 그림: 첫 인사 → 이전 대화 → 빠른 질문 칩
+async function startScreen(reuse) {
+  const data = await openSession(reuse);
+  $("messages").replaceChildren();
+  addBot(data.festival.welcome || "무엇이든 물어보세요.");
+  for (const m of data.history) {
+    if (m.role === "user") addUser(m.content);
+    else addBot(m.content);
+  }
+  addChips(data.festival.quick_questions || []);
+}
+
+// localStorage 는 사생활 보호 모드 등에서 막힐 수 있음 → 막히면 새로고침할 때마다 새 대화
+function loadUuid() {
+  try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
+}
+function saveUuid(uuid) {
+  try { localStorage.setItem(STORAGE_KEY, uuid); } catch { /* 저장하지 못해도 이번 화면에서는 동작함 */ }
+}
+
+// ---------- 축제 설정 (이름·로고·연락처) ----------
+
+// /api/session 의 festival(화면용 축제 설정)을 화면에 적용함. 축제 설정을 쓰는 곳은 여기 하나
+function applyFestival(f) {
+  if (f.info_desk) infoDesk = f.info_desk;
+  const name = f.short_name || f.name;
+  $("title").textContent = name;
+  document.title = name + " 안내 챗봇";
+  // 축제 로고(festivals/{id}.json 의 logo)가 있으면 축제 이름 대신 보여 줌
+  if (f.logo) {
+    $("festival-logo").src = f.logo;
+    $("festival-logo").alt = name;
+    $("festival-logo").hidden = false;
+    $("title").hidden = true;
+  }
+  // 연락처는 보여 주기만 함 (눌러도 전화 앱·다른 페이지로 넘어가지 않게 링크를 걸지 않음). 번호가 빈 항목은 뺌
+  const contacts = [f.staff_contact, ...(f.emergency_contacts || [])].filter((c) => c && c.phone);
+  $("contact-list").replaceChildren(...contacts.map((c) => {
+    const item = el("span", "", c.label + " ");
+    item.append(el("b", "", c.phone));
+    return item;
+  }));
+  $("contacts").hidden = contacts.length === 0;
+}
+
+// ---------- 말풍선 ----------
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;      // 항상 textContent: 답변을 HTML 로 해석하지 않음
+  return node;
+}
+
+function addUser(text) {
+  const bubble = el("div", "msg user");
+  bubble.append(el("div", "text", text));
+  return append(bubble);
+}
+
+function addBot(text) {
+  const bubble = el("div", "msg bot");
+  bubble.append(el("div", "text", text));
+  return append(bubble);
+}
+
+// 칩(빠른 질문, 위치 선택 등): 누르면 그 글을 질문으로 보냄
+function addChips(items) {
+  if (!items.length) return;
+  const box = el("div", "chips");
+  for (const item of items) {
+    const b = el("button", "", item);
+    b.type = "button";
+    b.addEventListener("click", () => ask(item));
+    box.append(b);
+  }
+  append(box);
+}
+
+function append(node) {
+  $("messages").append(node);
+  scrollDown();
+  return node;
+}
+
+function scrollDown() {
+  const box = $("messages");
+  box.scrollTop = box.scrollHeight;
+}
+
+// LLM 이 가끔 쓰는 마크다운 굵게(**)와 줄 끝 공백을 걷어 냄
+function tidy(text) {
+  return text.replace(/\*\*/g, "").replace(/[ \t]+\n/g, "\n");
+}
+
+// ---------- 질문 → 답변 (SSE) ----------
+
+async function ask(question) {
+  question = question.trim();
+  if (!question || busy) return;
+  setBusy(true);
+  addUser(question);
+  const bubble = addBot("");
+  bubble.setAttribute("aria-busy", "true");
+  try {
+    let res = await postChat(question);
+    if (res.status === 400) {
+      const err = await res.json();
+      if (err.code !== "invalid_session") throw new ShownError(err.error);
+      await openSession(false);           // 만료된 대화 → 새 세션으로 한 번 다시 보냄
+      res = await postChat(question);
+    }
+    if (!res.ok) throw new ShownError("서버 오류가 났어요. 잠시 후 다시 시도해 주세요.");
+    await readAnswer(res, bubble);
+  } catch (e) {
+    bubble.querySelector(".text").textContent = e instanceof ShownError
+      ? e.message : "연결이 끊겼어요. 잠시 후 다시 시도해 주세요.";
+  } finally {
+    bubble.removeAttribute("aria-busy");
+    setBusy(false);
+  }
+}
+
+function postChat(question) {
+  return fetch("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_uuid: sessionUuid, message: question }),
+  });
+}
+
+// SSE 응답 본문을 조금씩 읽어 "event: ...\ndata: ...\n\n" 단위로 나눔 (EventSource 는 POST 를 못 씀)
+// done 없이 스트림이 끝나면 끊김 안내를 덧붙임
+async function readAnswer(res, bubble) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const textNode = bubble.querySelector(".text");
+  let buffer = "";
+  let answer = "";
+  let finished = false;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let end;
+    while ((end = buffer.indexOf("\n\n")) >= 0) {
+      const { event, data } = parseEvent(buffer.slice(0, end));
+      buffer = buffer.slice(end + 2);
+      if (event === "token") {
+        answer += data.text;
+        textNode.textContent = tidy(answer);
+        scrollDown();
+      } else if (event === "done") {
+        finished = true;
+        showDone(bubble, data);
+      }
+    }
+  }
+  if (!finished) textNode.textContent = tidy(answer) + "\n\n(답변이 중간에 끊겼어요. 다시 물어봐 주세요.)";
+}
+
+// SSE 블록 하나 → { event, data }. data 는 JSON 하나 (형식은 chat.py 머리 주석 [2])
+function parseEvent(block) {
+  let event = "message";
+  let data = "";
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event: ")) event = line.slice(7);
+    else if (line.startsWith("data: ")) data += line.slice(6);
+  }
+  return { event, data: JSON.parse(data) };
+}
+
+// done 이벤트: 참고 자료, 연결 페이지, 피드백 버튼, 칩을 말풍선 아래에 붙임
+function showDone(bubble, d) {
+  if (d.sources.length || d.linked_page) {
+    const meta = el("div", "meta");
+    if (d.sources.length) {
+      // 검색 1·2위만 보여 줌 (나머지는 로그 source_doc_ids 에 남아 있음)
+      const names = d.sources.slice(0, 2).map((s) => s.pages ? `${s.title}(${s.pages.replaceAll(",", "·")})` : s.title);
+      meta.append(el("div", "", "참고 자료: " + names.join(", ")));
+    }
+    if (d.linked_page && /^https?:\/\//.test(d.linked_page)) {
+      const a = el("a", "", (d.linked_label || "축제 페이지에서 자세히 보기") + " →");   // 링크 글자: 서버가 정한 linked_label (축제 설정 link_labels 등)
+      a.href = d.linked_page;
+      a.target = "_blank";
+      a.rel = "noopener";
+      meta.append(a);
+    }
+    bubble.append(meta);
+  }
+  // 되묻기·대체 문구(handling_type 없음)에는 피드백을 받지 않음
+  if (d.message_id && d.handling_type) bubble.append(feedbackButtons(d.message_id));
+  addChips(d.chips);
+  scrollDown();
+}
+
+// 해결됐어요 / 아니요 → /api/feedback. 보내면 감사 문구로 바꾸고, 실패하면 버튼을 다시 켬
+function feedbackButtons(messageId) {
+  const box = el("div", "feedback", "도움이 됐나요?");
+  for (const [label, resolved] of [["해결됐어요", true], ["아니요", false]]) {
+    const b = el("button", "", label);
+    b.type = "button";
+    b.addEventListener("click", async () => {
+      box.querySelectorAll("button").forEach((x) => (x.disabled = true));
+      try {
+        const res = await fetch("/api/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_uuid: sessionUuid, message_id: messageId, resolved }),
+        });
+        if (!res.ok) throw new Error();
+        box.textContent = resolved ? "의견 감사해요!" : `의견 감사해요. 더 궁금한 점은 ${infoDesk}에 문의해 주세요.`;
+      } catch {
+        box.querySelectorAll("button").forEach((x) => (x.disabled = false));
+      }
+    });
+    box.append(b);
+  }
+  return box;
+}
+
+// ---------- 입력창 ----------
+
+function setBusy(on) {
+  busy = on;
+  $("send").disabled = on;
+  document.querySelectorAll(".chips button").forEach((b) => (b.disabled = on));
+}
+
+$("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const question = $("input").value;
+  if (!question.trim() || busy) return;
+  $("input").value = "";
+  updateInput();
+  ask(question);
+});
+
+// Enter = 보내기, Shift+Enter = 줄바꿈. 한글 조합 중(isComposing)에는 보내지 않음
+$("input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $("form").requestSubmit();
+  }
+});
+
+$("input").addEventListener("input", updateInput);
+
+function updateInput() {
+  const input = $("input");
+  const length = input.value.length;
+  $("counter").textContent = `${length}/${MAX_CHARS}`;
+  $("counter").hidden = length < SHOW_COUNTER_FROM;
+  input.style.height = "auto";
+  input.style.height = input.scrollHeight + "px";      // 줄 수에 맞춰 늘림 (CSS max-height 까지)
+}
+
+$("new-chat").addEventListener("click", () => {
+  if (!busy) startScreen(false);
+});
+
+startScreen(true).catch(() => {
+  addBot("챗봇 서버에 연결하지 못했어요. 잠시 후 새로고침해 주세요.");
+});
+</script>
+</body>
+</html>

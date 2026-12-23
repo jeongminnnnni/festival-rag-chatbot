@@ -1,0 +1,7 @@
+# Git 에 올리지 않는 것: 실행 산출물·비밀값
+# NOTE: db/ (chroma 벡터 DB, chatbot.db) 는 실행하면 생김 → ingest.py 로 다시 만듦
+db/
+.env
+.venv/
+__pycache__/
+*.pyc
