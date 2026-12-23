@@ -1,0 +1,648 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<!--
+  운영자용 어드민 화면.
+
+  HTML·CSS·JS 를 이 파일 하나에 둔 정적 화면임 (바닐라 JS, 프레임워크·빌드 도구 없음).
+  static/ 에 두면 로그인 없이 /static/admin.html 로 열리므로 private/ 에 두고,
+  /admin 에서 Basic Auth 를 통과한 뒤에만 내려 줌 (app.admin).
+  로그에는 방문객이 쓴 글이 들어 있으므로 화면에 넣을 때는 항상 textContent 를 씀 (innerHTML 금지).
+
+  [1] 탭·기능
+      탭 없이 한 페이지에 아래 구역을 위에서부터 차례로 둠. 머리글 오른쪽에는 답변·임베딩 모델 이름을 보여 줌.
+      - 경고 띠: 테스트 모드가 켜져 있거나 시연 기준일이 정해져 있으면 맨 위에 보임
+      - 운영 설정
+          활성 축제     방문객 화면에 보일 축제를 바꿈. 진행 중 대화는 다음 질문 때 새 대화로 바뀜
+          테스트 모드   켜 둔 동안 새로 시작한 대화는 테스트로 기록 (sessions.is_test=1). 리허설·시연용
+                        로그·요약은 기본으로 테스트 대화를 뺌
+          시연 기준일   테스트 대화에서만 '오늘'을 이 날짜로 봄. 끝난 축제를 진행 중처럼 시연할 때
+                        테스트 모드와 함께 켬. 실제 방문객 대화에는 적용되지 않음
+      - 연락처 (활성 축제 기준)
+          - 안내팀 1개 + 비상 연락처 최대 5개. 방문객 화면 하단과 안전·고장·분실물 답변 속 안내팀 번호에 쓰임
+          - 안내팀 번호를 비우고 저장하면 staff_contact=null → 안내팀 번호를 화면·답변에 넣지 않음
+          - 저장 즉시 반영. 열려 있는 방문객 화면은 새로고침해야 바뀌고, 답변 속 번호는 다음 질문부터 바뀜
+          - 바꾼 값은 DB settings 의 contacts:{축제 id} 에 축제별로 저장 (db.py 머리 주석 [2])
+          - "기본값으로 되돌리기" = festivals/{id}.json 값으로 돌아감. json 파일 자체는 바뀌지 않음
+      - FAQ 캐시 (활성 축제 기준)
+          - 검증된 질문·답변을 추가·수정·삭제. 질문 200자, 답변 1000자까지 (서버도 같은 한도로 검사)
+          - 저장할 때 질문을 바로 임베딩해 DB faq 표에 넣고 요청마다 읽음 → 재시작 없이 다음 질문부터 적용
+          - 방문객 질문과 유사도가 FAQ_THRESHOLD(.env) 이상이면 LLM 없이 그 답을 그대로 보냄 (cache_hit=1)
+          - "테스트 대화에만 적용" 을 켜면 테스트 대화에서만 걸림 → 확인한 뒤 끄면 공개
+          - 질문 테스트: 어떤 FAQ 가 몇 점으로 걸리는지 봄 (저장하지 않음, 테스트 전용 FAQ 도 포함)
+          - 목록의 "적중" = 그 FAQ 로 답한 횟수 (hits)
+          - 임베딩 모델(EMBED_MODEL)을 바꾸면 예전 벡터의 FAQ 는 조회에서 빠지고 목록에 표시됨 (stale)
+            → "수정" 을 누르고 "수정 저장" 하면 다시 임베딩함
+      - 요약 (아래 로그 조건 기준)
+          답변 수, 대화 수, 처리 유형 비율(즉시답변·페이지연결·현장조치·되묻기/대체 문구), 실시간 정보 요청,
+          FAQ 캐시 답변, 피드백, 평균 응답 시간, 문의 유형별 답변 수. 집계 정의와 활용은 db.py 머리 주석 [3]
+      - 대화 로그
+          - 질문·답변 쌍을 최근 것부터 50개씩 ("더 보기" 로 이어 받음)
+          - 거르기: 축제, 문의 유형(10종·기타·미분류), 처리 유형(없음 = 되묻기·대체 문구), 실시간 요청만,
+            '아니요' 피드백만, 테스트 대화 포함
+          - 세션 버튼: 그 대화만 보기 (✕ 로 해제)
+          - "FAQ로 등록": 그 질문과 문의 유형을 FAQ 입력칸에 채움 (답변은 운영자가 씀)
+          - 질문·답변은 저장할 때 전화번호 등 개인정보를 가린 값 (db.mask_pii)
+      - 색: --primary 는 포인트 색 (static/index.html 과 같은 값이지만 따로 고쳐야 함)
+  [2] 부르는 API
+      모두 같은 서버의 /api/admin/* (Basic Auth). 설정을 바꾸는 POST 는 바뀐 status 전체를 돌려받아 화면을 다시 그림.
+      경로                          쓰는 곳
+      GET    /api/admin/status      처음 열 때 (설정·연락처·축제 목록·문의 유형·모델)
+      POST   /api/admin/festival    활성 축제 "전환"
+      POST   /api/admin/test-mode   테스트 모드 "켜기"·"끄기"
+      POST   /api/admin/demo-date   시연 기준일 "적용"·"해제" (date=null)
+      POST   /api/admin/contacts    연락처 "저장", "기본값으로 되돌리기" ({"reset": true})
+      GET    /api/admin/faq         FAQ 목록
+      POST   /api/admin/faq         FAQ "추가"
+      PUT    /api/admin/faq/<id>    FAQ "수정 저장"
+      DELETE /api/admin/faq/<id>    FAQ "삭제"
+      GET    /api/admin/faq/test    "질문 테스트" (?q=질문)
+      GET    /api/admin/logs        요약·로그 (쿼리 = 거르기 조건. "더 보기" 는 before_id 를 붙이고 summary=null)
+      - 요청 본문·응답·검사 규칙: app.py 머리 주석 [5]
+  [3] 인증
+      - 브라우저 기본 로그인 창(Basic Auth). 아이디 admin, 비밀번호는 .env 의 ADMIN_PASSWORD
+      - 로그인 뒤에는 브라우저가 같은 서버로 가는 fetch 에 로그인 정보를 붙여 보냄 → 이 파일 JS 에는 인증 코드가 없음
+      - ADMIN_PASSWORD 가 비어 있으면 화면·API 모두 503. 로그아웃 기능 없음 (브라우저를 닫으면 풀림)
+      - API 가 실패하면 서버의 error 문구(없으면 "요청 실패 (상태 코드)")를 그 구역의 빨간 글자로 보여 줌
+      - HTTPS 필요·CSRF 방지(JSON 만 받음)·캐시 금지 헤더 등 보안 세부: app.py 머리 주석 [6]
+
+  참고:
+      - 방문객 화면: static/index.html 머리 주석
+      - 이 주석은 meta charset 뒤에 둠 (charset 선언은 문서 앞 1024바이트 안에 있어야 함)
+-->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>챗봇 어드민</title>
+<style>
+  :root {
+    --primary: #3182F6;      /* 포인트 색 (방문객 화면과 같음) */
+    --bg: #f3f5f8;
+    --surface: #ffffff;
+    --text: #1d2430;
+    --muted: #677080;
+    --line: #dfe3ea;
+    --warn-bg: #fff4e5;
+    --warn-text: #8a4b00;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    font-size: 14px;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 12px 20px;
+    background: var(--primary); color: #fff;
+  }
+  header h1 { flex: 1; margin: 0; font-size: 17px; }
+  header span { font-size: 12px; opacity: .85; }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+
+  .warn {
+    padding: 10px 14px; border-radius: 8px;
+    background: var(--warn-bg); color: var(--warn-text); font-weight: 600;
+  }
+  section {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+    padding: 16px;
+  }
+  section h2 { margin: 0 0 12px; font-size: 15px; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .row label.name { width: 90px; color: var(--muted); }
+  select, button, input[type="date"], input[type="text"], textarea {
+    font: inherit;
+    border: 1px solid var(--line); border-radius: 6px;
+    background: var(--surface); color: var(--text);
+    padding: 6px 10px;
+  }
+  button { cursor: pointer; }
+  button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .contact-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .contact-row input:first-child, #staff-label { width: 140px; }
+  .contact-row input:nth-child(2), #staff-phone { width: 160px; }
+  .faq-list td.q { width: 24%; }
+  .faq-list td.a { width: 38%; white-space: pre-wrap; }
+  .faq-list td.num { text-align: right; }
+  .faq-form input[type="text"].wide, .faq-form textarea { flex: 1; min-width: 260px; }
+  button.mini { font-size: 11px; padding: 2px 6px; margin-top: 4px; }
+
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; align-items: start; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; white-space: nowrap; }
+  .summary td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+  .filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .filters label { display: flex; align-items: center; gap: 4px; }
+  .session-filter { background: #EAF2FE; border-radius: 999px; padding: 3px 4px 3px 10px; }
+  .session-filter button { border: 0; background: transparent; padding: 0 6px; }
+
+  .logs-wrap { overflow-x: auto; }
+  .logs { min-width: 1000px; }
+  .logs td { word-break: keep-all; overflow-wrap: break-word; }
+  .logs td.q { width: 18%; }
+  .logs td.a { width: 30%; white-space: pre-wrap; }
+  .logs summary { cursor: pointer; white-space: normal; }
+  .badge {
+    display: inline-block; margin: 0 4px 2px 0;
+    border-radius: 4px; padding: 1px 6px;
+    background: #eef1f5; font-size: 11px;
+  }
+  .badge.rt { background: #fde8e8; color: #9b1c1c; }
+  .badge.faq { background: #e6f4ea; color: #1e6b34; }
+  .badge.test { background: var(--warn-bg); color: var(--warn-text); }
+  td.ids { font-size: 12px; color: var(--muted); }
+  .more { margin-top: 12px; text-align: center; }
+  .error { color: #b3261e; }
+</style>
+</head>
+<body>
+<header>
+  <h1>챗봇 어드민</h1>
+  <span id="model"></span>
+</header>
+<main>
+  <div class="warn" id="test-warning" hidden>
+    테스트 모드가 켜져 있어요. 지금 시작되는 대화는 모두 테스트로 기록됩니다. 운영 중에는 꺼 주세요.
+  </div>
+  <div class="warn" id="demo-warning" hidden></div>
+
+  <section>
+    <h2>운영 설정</h2>
+    <div class="row">
+      <label class="name" for="festival">활성 축제</label>
+      <select id="festival"></select>
+      <button type="button" class="primary" id="switch-festival">전환</button>
+      <span class="muted">전환하면 방문객의 진행 중 대화는 다음 질문 때 새 대화로 바뀌어요.</span>
+    </div>
+    <div class="row">
+      <label class="name">테스트 모드</label>
+      <strong id="test-state"></strong>
+      <button type="button" id="toggle-test"></button>
+      <span class="muted">켜 둔 동안 시작된 대화는 테스트로 표시되고, 아래 로그·집계에서 뺄 수 있어요.</span>
+    </div>
+    <div class="row">
+      <label class="name" for="demo-date">시연 기준일</label>
+      <input type="date" id="demo-date">
+      <button type="button" id="set-demo">적용</button>
+      <button type="button" id="clear-demo">해제</button>
+      <span class="muted">테스트 대화에서만 '오늘'을 이 날짜로 봐요. 끝난 축제를 진행 중인 것처럼 시연할 때 테스트 모드와 함께 켜세요.</span>
+    </div>
+    <div class="error" id="settings-error"></div>
+  </section>
+
+  <section>
+    <h2>연락처 <span class="muted">(활성 축제 기준 · 방문객 화면 하단에 보이고, 안내팀 번호는 안전·고장·분실물 답변에도 들어가요)</span></h2>
+    <div class="row">
+      <label class="name" for="staff-label">안내팀</label>
+      <input type="text" id="staff-label" placeholder="이름 (예: 안내팀)" maxlength="20">
+      <input type="text" id="staff-phone" placeholder="번호 (숫자·하이픈)" maxlength="20">
+      <span class="muted">번호를 비우면 안내팀 연락처를 화면·답변에 넣지 않아요.</span>
+    </div>
+    <div class="row" style="align-items: flex-start">
+      <label class="name">비상 연락처</label>
+      <div>
+        <div id="emergency-list"></div>
+        <button type="button" id="add-emergency">+ 추가</button>
+        <span class="muted">최대 5개</span>
+      </div>
+    </div>
+    <div class="row">
+      <label class="name"></label>
+      <button type="button" class="primary" id="save-contacts">저장</button>
+      <button type="button" id="reset-contacts">기본값으로 되돌리기</button>
+      <span class="muted" id="contacts-state"></span>
+    </div>
+    <div class="muted">저장하면 바로 반영돼요. 이미 열려 있는 방문객 화면은 새로고침해야 바뀌고, 답변 속 번호는 다음 질문부터 바뀌어요.</div>
+    <div class="error" id="contacts-error"></div>
+  </section>
+
+  <section class="faq-form">
+    <h2>FAQ 캐시 <span class="muted">(활성 축제 기준 · 비슷한 질문이 오면 AI 없이 이 답을 그대로 보내요)</span></h2>
+    <div class="row">
+      <label class="name" for="faq-question">질문</label>
+      <input type="text" id="faq-question" class="wide" maxlength="200" placeholder="방문객이 묻는 말 그대로 (예: 보물찾기 체험 몇 살부터 할 수 있어요?)">
+    </div>
+    <div class="row" style="align-items: flex-start">
+      <label class="name" for="faq-answer">답변</label>
+      <textarea id="faq-answer" rows="3" maxlength="1000" placeholder="검증된 답변. 해요체 2~4문장"></textarea>
+    </div>
+    <div class="row">
+      <label class="name" for="faq-type">유형</label>
+      <select id="faq-type"><option value="">문의 유형: 자동</option></select>
+      <select id="faq-handling"><option>즉시답변</option><option>페이지연결</option><option>현장조치</option></select>
+      <input type="text" id="faq-link" placeholder="연결 페이지 주소 (비우면 자동)" style="width: 280px">
+      <label><input type="checkbox" id="faq-test-only"> 테스트 대화에만 적용</label>
+    </div>
+    <div class="row">
+      <label class="name"></label>
+      <button type="button" class="primary" id="save-faq">추가</button>
+      <button type="button" id="cancel-faq" hidden>수정 취소</button>
+      <span class="muted">저장하면 질문을 바로 임베딩해 다음 질문부터 적용돼요 (재시작 없음). 사실이 바뀌면 여기서 고치거나 지우세요.</span>
+    </div>
+    <div class="error" id="faq-error"></div>
+    <div class="row" style="margin-top: 12px">
+      <label class="name" for="faq-try">질문 테스트</label>
+      <input type="text" id="faq-try" class="wide" placeholder="이 질문이면 어떤 FAQ가 걸리는지 확인 (저장하지 않음)">
+      <button type="button" id="run-faq-try">확인</button>
+    </div>
+    <div class="muted" id="faq-try-result"></div>
+    <table class="faq-list" style="margin-top: 12px">
+      <thead><tr><th>질문</th><th>답변</th><th>문의 유형</th><th>처리</th><th>적용</th><th class="num">적중</th><th></th><th></th></tr></thead>
+      <tbody id="faq-list"></tbody>
+    </table>
+    <div class="muted" id="faq-empty" hidden>등록된 FAQ가 없어요. 아래 로그의 'FAQ로 등록'을 누르면 질문이 위 칸에 채워져요.</div>
+  </section>
+
+  <section>
+    <h2>요약 <span class="muted">(아래 로그 조건 기준)</span></h2>
+    <div class="summary">
+      <table><tbody id="summary-main"></tbody></table>
+      <table>
+        <thead><tr><th>문의 유형</th><th class="num">답변 수</th></tr></thead>
+        <tbody id="summary-types"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>대화 로그</h2>
+    <div class="filters">
+      <label>축제 <select id="f-festival"></select></label>
+      <label>문의 유형
+        <select id="f-type"><option value="">전체</option></select>
+      </label>
+      <label>처리
+        <select id="f-handling">
+          <option value="">전체</option>
+          <option>즉시답변</option>
+          <option>페이지연결</option>
+          <option>현장조치</option>
+          <option value="없음">없음 (되묻기·대체 문구)</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="f-realtime"> 실시간 요청만</label>
+      <label><input type="checkbox" id="f-unresolved"> '아니요' 피드백만</label>
+      <label><input type="checkbox" id="f-test"> 테스트 대화 포함</label>
+      <span class="session-filter" id="f-session" hidden></span>
+      <button type="button" id="reload">새로고침</button>
+    </div>
+    <div class="logs-wrap">
+      <table class="logs">
+        <thead>
+          <tr><th>시각</th><th>질문</th><th>답변</th><th>문의 유형</th><th>처리</th><th>표시</th>
+              <th>피드백</th><th>응답</th><th>근거 청크</th><th>세션</th></tr>
+        </thead>
+        <tbody id="logs"></tbody>
+      </table>
+    </div>
+    <div class="muted" id="logs-empty" hidden>조건에 맞는 로그가 없어요.</div>
+    <div class="error" id="logs-error"></div>
+    <div class="more"><button type="button" id="more" hidden>더 보기</button></div>
+  </section>
+</main>
+
+<script>
+// 어드민 화면 동작. 구역·API·인증은 파일 머리 주석 [1]~[3]
+const $ = (id) => document.getElementById(id);
+let adminStatus = null;      // 마지막으로 받은 /api/admin/status 응답
+let sessionFilter = null;    // "이 대화만 보기" 중인 세션 UUID (null 이면 전체)
+let lastId = null;           // 더 보기: 지금까지 받은 로그 중 가장 작은 id
+
+// api(path) 는 GET, api(path, body) 는 POST, api(path, body, "PUT"|"DELETE") 는 그 방식 (body 가 null 이면 본문 없음)
+// 실패하면 서버의 error 문구(없으면 "요청 실패 (상태 코드)")로 Error 를 던짐
+async function api(path, body, method = body === undefined ? "GET" : "POST") {
+  const res = await fetch(path, method === "GET" ? {} : {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body == null ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `요청 실패 (${res.status})`);
+  return data;
+}
+
+// WARNING: 로그에 방문객이 쓴 글이 있으므로 글은 항상 이 함수(textContent)로 넣음. innerHTML 금지
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+// ---------- 운영 설정 ----------
+
+// status 응답으로 머리글 모델 이름, 축제·문의 유형 선택지, 운영 설정, 경고 띠, 연락처를 다시 그림
+function showStatus(s) {
+  adminStatus = s;
+  $("model").textContent = `답변: ${s.llm.model} (${s.llm.mode}) · 임베딩: ${s.llm.embed}`;
+  for (const id of ["festival", "f-festival"]) {
+    const select = $(id);
+    const keep = select.value;
+    select.replaceChildren(...s.festivals.map((f) => {
+      const o = el("option", `${f.name} (${f.id})`);
+      o.value = f.id;
+      return o;
+    }));
+    select.value = id === "festival" ? s.active_festival : (keep || s.active_festival);
+  }
+  if ($("f-type").options.length === 1) {
+    for (const t of [...s.inquiry_types, "미분류"]) $("f-type").append(el("option", t));
+    for (const t of s.inquiry_types) $("faq-type").append(el("option", t));
+  }
+  $("test-state").textContent = s.test_mode ? "켜짐" : "꺼짐";
+  $("toggle-test").textContent = s.test_mode ? "끄기" : "켜기";
+  $("test-warning").hidden = !s.test_mode;
+  $("demo-date").value = s.demo_date || "";
+  $("demo-warning").textContent = s.demo_date
+    ? `시연 기준일 ${s.demo_date} 적용 중: 테스트 대화는 이 날짜를 '오늘'로 보고 답해요.`
+      + (s.test_mode ? "" : " 테스트 모드가 꺼져 있어 지금은 새 대화에 적용되지 않아요.")
+    : "";
+  $("demo-warning").hidden = !s.demo_date;
+  showContacts(s.contacts);
+}
+
+$("switch-festival").addEventListener("click", async () => {
+  const id = $("festival").value;
+  if (id === adminStatus.active_festival) return;
+  if (!confirm(`활성 축제를 '${$("festival").selectedOptions[0].textContent}'(으)로 바꿀까요?`)) return;
+  await changeSetting("/api/admin/festival", { festival_id: id });
+  $("f-festival").value = adminStatus.active_festival;
+  loadFaq();
+  loadLogs();
+});
+
+$("toggle-test").addEventListener("click", () => changeSetting("/api/admin/test-mode", { on: !adminStatus.test_mode }));
+$("set-demo").addEventListener("click", () => {
+  if ($("demo-date").value) changeSetting("/api/admin/demo-date", { date: $("demo-date").value });
+});
+$("clear-demo").addEventListener("click", () => changeSetting("/api/admin/demo-date", { date: null }));
+
+// 설정 변경 POST → 돌려받은 status 로 화면 갱신. 실패하면 errorId 칸에 문구
+async function changeSetting(path, body, errorId = "settings-error") {
+  $(errorId).textContent = "";
+  try {
+    showStatus(await api(path, body));
+  } catch (e) {
+    $(errorId).textContent = e.message;
+  }
+}
+
+// ---------- 연락처 ----------
+
+function showContacts(c) {
+  $("staff-label").value = (c.staff_contact && c.staff_contact.label) || "";
+  $("staff-phone").value = (c.staff_contact && c.staff_contact.phone) || "";
+  $("emergency-list").replaceChildren(...c.emergency_contacts.map(contactRow));
+  $("contacts-state").textContent = c.is_default ? "지금: 기본값 (festivals/{id}.json)" : "지금: 어드민에서 바꾼 값";
+}
+
+function contactRow(c = {}) {
+  const row = el("div", null, "contact-row");
+  const label = el("input"); label.type = "text"; label.placeholder = "이름 (예: 응급·화재)"; label.maxLength = 20; label.value = c.label || "";
+  const phone = el("input"); phone.type = "text"; phone.placeholder = "번호 (예: 119)"; phone.maxLength = 20; phone.value = c.phone || "";
+  const del = el("button", "삭제"); del.type = "button";
+  del.addEventListener("click", () => row.remove());
+  row.append(label, phone, del);
+  return row;
+}
+
+$("add-emergency").addEventListener("click", () => {
+  if ($("emergency-list").children.length < 5) $("emergency-list").append(contactRow());
+});
+// 안내팀 번호가 비면 staff_contact=null. 이름·번호 형식 검사는 서버가 함 (틀리면 400 문구 표시)
+$("save-contacts").addEventListener("click", () => {
+  const staffPhone = $("staff-phone").value.trim();
+  const emergency = [...$("emergency-list").children].map((row) =>
+    ({ label: row.children[0].value.trim(), phone: row.children[1].value.trim() }));
+  changeSetting("/api/admin/contacts", {
+    staff_contact: staffPhone ? { label: $("staff-label").value.trim(), phone: staffPhone } : null,
+    emergency_contacts: emergency,
+  }, "contacts-error");
+});
+$("reset-contacts").addEventListener("click", () => {
+  if (confirm("연락처를 festivals/{id}.json 의 기본값으로 되돌릴까요?")) changeSetting("/api/admin/contacts", { reset: true }, "contacts-error");
+});
+
+// ---------- FAQ 캐시 ----------
+
+let editingFaq = null;      // 수정 중인 FAQ id (null 이면 추가)
+
+async function loadFaq() {
+  $("faq-error").textContent = "";
+  try {
+    const data = await api("/api/admin/faq");
+    $("faq-list").replaceChildren(...data.items.map(faqRow));
+    $("faq-empty").hidden = data.items.length > 0;
+  } catch (e) {
+    $("faq-error").textContent = e.message;
+  }
+}
+
+function faqRow(f) {
+  const tr = el("tr");
+  tr.append(el("td", f.question, "q"), el("td", f.answer, "a"), el("td", f.inquiry_type || "자동"), el("td", f.handling_type));
+  const scope = el("td", f.test_only ? "테스트만" : "공개");
+  if (f.stale) scope.append(el("div", "임베딩 모델이 바뀌어 지금은 안 걸려요. '수정 저장'을 누르면 다시 임베딩돼요.", "error"));
+  tr.append(scope, el("td", String(f.hits), "num"));
+  const edit = el("button", "수정"); edit.type = "button";
+  edit.addEventListener("click", () => fillFaqForm(f));
+  const del = el("button", "삭제"); del.type = "button";
+  del.addEventListener("click", async () => {
+    if (!confirm("이 FAQ를 지울까요? 다음 질문부터 바로 빠져요.")) return;
+    try { await api(`/api/admin/faq/${f.id}`, null, "DELETE"); loadFaq(); } catch (e) { $("faq-error").textContent = e.message; }
+  });
+  const tdEdit = el("td"); tdEdit.append(edit);
+  const tdDel = el("td"); tdDel.append(del);
+  tr.append(tdEdit, tdDel);
+  return tr;
+}
+
+// f 가 없으면 빈 폼(추가). f.id 가 있으면 수정, 없으면(로그에서 가져온 질문) 추가
+function fillFaqForm(f) {
+  editingFaq = f && f.id ? f.id : null;
+  $("faq-question").value = (f && f.question) || "";
+  $("faq-answer").value = (f && f.answer) || "";
+  $("faq-type").value = (f && f.inquiry_type) || "";
+  $("faq-handling").value = (f && f.handling_type) || "즉시답변";
+  $("faq-link").value = (f && f.linked_page) || "";
+  $("faq-test-only").checked = !!(f && f.test_only);
+  $("save-faq").textContent = editingFaq ? "수정 저장" : "추가";
+  $("cancel-faq").hidden = !editingFaq;
+  $("faq-question").focus();
+}
+
+$("save-faq").addEventListener("click", async () => {
+  $("faq-error").textContent = "";
+  const body = { question: $("faq-question").value.trim(), answer: $("faq-answer").value.trim(),
+                 inquiry_type: $("faq-type").value, handling_type: $("faq-handling").value,
+                 linked_page: $("faq-link").value.trim(), test_only: $("faq-test-only").checked };
+  try {
+    if (editingFaq) await api(`/api/admin/faq/${editingFaq}`, body, "PUT");
+    else await api("/api/admin/faq", body);
+    fillFaqForm(null);
+    loadFaq();
+  } catch (e) {
+    $("faq-error").textContent = e.message;
+  }
+});
+$("cancel-faq").addEventListener("click", () => fillFaqForm(null));
+
+$("run-faq-try").addEventListener("click", async () => {
+  const q = $("faq-try").value.trim();
+  if (!q) return;
+  $("faq-try-result").textContent = "확인 중…";
+  try {
+    const r = await api("/api/admin/faq/test?" + new URLSearchParams({ q }));
+    $("faq-try-result").textContent = r.best
+      ? `가장 가까운 FAQ: "${r.best.question}"${r.best.test_only ? " (테스트만)" : ""} · 유사도 ${r.best.similarity.toFixed(3)} · `
+        + (r.best.hit ? "걸려요 (이 답을 보냄)" : `안 걸려요 (기준 ${r.threshold})`)
+      : "등록된 FAQ가 없어요.";
+  } catch (e) {
+    $("faq-try-result").textContent = e.message;
+  }
+});
+
+// ---------- 로그·요약 ----------
+
+function logQuery() {
+  const q = new URLSearchParams({ festival_id: $("f-festival").value });
+  if ($("f-type").value) q.set("inquiry_type", $("f-type").value);
+  if ($("f-handling").value) q.set("handling_type", $("f-handling").value);
+  if ($("f-realtime").checked) q.set("realtime_only", "1");
+  if ($("f-unresolved").checked) q.set("unresolved_only", "1");
+  if ($("f-test").checked) q.set("include_test", "1");
+  if (sessionFilter) q.set("session_uuid", sessionFilter);
+  return q;
+}
+
+// more=false: 처음부터 다시(요약 포함), more=true: 이어서 50개 (before_id, 요약은 그대로 둠)
+// NOTE: 50 은 app.LOG_PAGE_SIZE 와 같아야 함 (50개 미만을 받으면 "더 보기" 를 숨김)
+async function loadLogs(more = false) {
+  $("logs-error").textContent = "";
+  const q = logQuery();
+  if (more) q.set("before_id", lastId);
+  try {
+    const data = await api("/api/admin/logs?" + q);
+    if (!more) {
+      $("logs").replaceChildren();
+      showSummary(data.summary);
+    }
+    for (const item of data.items) $("logs").append(logRow(item));
+    if (data.items.length) lastId = data.items.at(-1).id;
+    $("more").hidden = data.items.length < 50;
+    $("logs-empty").hidden = $("logs").children.length > 0;
+  } catch (e) {
+    $("logs-error").textContent = e.message;
+  }
+}
+
+function showSummary(s) {
+  const pct = (n) => (s.answers ? ` (${Math.round((n / s.answers) * 100)}%)` : "");
+  const rows = [
+    ["답변 수", s.answers],
+    ["대화(세션) 수", s.sessions],
+    ["즉시답변", s.instant + pct(s.instant)],
+    ["페이지연결", s.page + pct(s.page)],
+    ["현장조치", s.onsite + pct(s.onsite)],
+    ["되묻기·대체 문구", s.no_type + pct(s.no_type)],
+    ["실시간 정보 요청", s.realtime + pct(s.realtime)],
+    ["FAQ 캐시로 답함", s.cache_hit + pct(s.cache_hit)],
+    ["피드백: 해결됐어요 / 아니요", `${s.resolved} / ${s.unresolved}`],
+    ["평균 응답 시간", s.answers ? `${(s.avg_latency_ms / 1000).toFixed(1)}초` : "-"],
+  ];
+  $("summary-main").replaceChildren(...rows.map(([name, value]) => {
+    const tr = el("tr");
+    tr.append(el("th", name), el("td", String(value), "num"));
+    return tr;
+  }));
+  $("summary-types").replaceChildren(...s.by_inquiry_type.map((t) => {
+    const tr = el("tr");
+    tr.append(el("td", t.inquiry_type), el("td", String(t.n), "num"));
+    return tr;
+  }));
+}
+
+function logRow(item) {
+  const tr = el("tr");
+  tr.append(el("td", item.created_at.slice(5, 16)));        // MM-DD HH:MM
+  const q = el("td", item.question, "q");
+  const toFaq = el("button", "FAQ로 등록", "mini");            // 질문을 FAQ 입력칸에 채움 (답변은 운영자가 씀)
+  toFaq.type = "button";
+  toFaq.addEventListener("click", () => {
+    fillFaqForm({ question: item.question, inquiry_type: item.inquiry_type });
+    $("faq-question").scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  const wrap = el("div"); wrap.append(toFaq);
+  q.append(wrap);
+  tr.append(q);
+
+  const answer = el("td", null, "a");
+  if (item.answer.length > 80) {
+    const details = el("details");
+    details.append(el("summary", item.answer.slice(0, 80) + "…"), el("div", item.answer));
+    answer.append(details);
+  } else {
+    answer.textContent = item.answer;
+  }
+  tr.append(answer);
+
+  const type = el("td", item.inquiry_type || "-");
+  if (item.category) type.append(el("div", `자료: ${item.category}`, "muted"));
+  if (item.keywords) type.append(el("div", item.keywords, "muted"));
+  tr.append(type);
+  tr.append(el("td", item.handling_type || "-"));
+
+  const marks = el("td");
+  if (item.realtime_request) marks.append(el("span", "실시간", "badge rt"));
+  if (item.cache_hit) marks.append(el("span", "FAQ", "badge faq"));
+  if (item.is_test) marks.append(el("span", "테스트", "badge test"));
+  tr.append(marks);
+
+  tr.append(el("td", item.resolved === null ? "-" : item.resolved ? "해결" : "아니요"));
+  tr.append(el("td", item.latency_ms === null ? "-" : `${(item.latency_ms / 1000).toFixed(1)}초`));
+
+  const ids = el("td", item.source_doc_ids ? item.source_doc_ids.replaceAll(",", ", ") : "-", "ids");
+  if (item.model) ids.append(el("div", item.model));
+  tr.append(ids);
+
+  const session = el("td");
+  const b = el("button", item.session_uuid.slice(0, 8));
+  b.type = "button";
+  b.title = "이 대화만 보기";
+  b.addEventListener("click", () => setSessionFilter(item.session_uuid));
+  session.append(b);
+  tr.append(session);
+  return tr;
+}
+
+function setSessionFilter(uuid) {
+  sessionFilter = uuid;
+  const box = $("f-session");
+  box.replaceChildren();
+  if (uuid) {
+    const clear = el("button", "✕");
+    clear.type = "button";
+    clear.setAttribute("aria-label", "세션 조건 지우기");
+    clear.addEventListener("click", () => setSessionFilter(null));
+    box.append(el("span", `세션 ${uuid.slice(0, 8)}…`), clear);
+  }
+  box.hidden = !uuid;
+  loadLogs();
+}
+
+for (const id of ["f-festival", "f-type", "f-handling", "f-realtime", "f-unresolved", "f-test"]) {
+  $(id).addEventListener("change", () => loadLogs());
+}
+$("reload").addEventListener("click", () => loadLogs());
+$("more").addEventListener("click", () => loadLogs(true));
+
+api("/api/admin/status")
+  .then((s) => { showStatus(s); loadFaq(); return loadLogs(); })
+  .catch((e) => { $("settings-error").textContent = e.message; });
+</script>
+</body>
+</html>
