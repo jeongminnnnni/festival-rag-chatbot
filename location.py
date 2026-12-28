@@ -238,6 +238,8 @@ def mentions_landmark(festival: dict, text: str) -> bool:
 # 장소 뒤에 이 말이 오면 목적지가 아니라 사용자가 있는 곳: "본부 앞인데", "행사장에서", "3주차장에 차 댔는데"
 PARKED_AFTER = r"에차?(댔|대놨|세웠|세워놨|주차했|주차해놨)"
 _HERE_AFTER = rf"(인데|에서|이에요|에있|{PARKED_AFTER})"
+# 장소와 위 말 사이에 낄 수 있는 글자. "안내소 어디에 있어요?"의 안내소는 찾는 곳이므로 '어디·어느'가 끼면 있는 곳으로 보지 않음
+_BETWEEN = r"(?:(?!어디|어느)\w)"
 
 
 def where_i_am(festival: dict, text: str) -> str | None:
@@ -254,7 +256,7 @@ def where_i_am(festival: dict, text: str) -> str | None:
     """
     compact = _place_text(text)            # 띄어쓰기 없애고 "2주차장" → "제2주차장"
     landmarks = "|".join(map(re.escape, festival["location"]["landmarks"]))
-    m = re.search(rf"((제\d)?({landmarks})\w{{0,6}}?(앞|옆|뒤|근처|쪽)?)(인데|에있는데|에있어요|이에요|에서|{PARKED_AFTER})",
+    m = re.search(rf"((제\d)?({landmarks}){_BETWEEN}{{0,6}}?(앞|옆|뒤|근처|쪽)?)(인데|에있는데|에있어요|이에요|에서|{PARKED_AFTER})",
                   compact)
     return m.group(1) if m else None
 
@@ -290,7 +292,7 @@ def pick_routes(festival: dict, question: str, current: str, parking: bool) -> l
 
     q, here = _place_text(question), _place_text(current)
     words = {w for r in rows for w in places(r["from"]) | places(r["to"])}
-    said = {w for w in words if re.search(rf"{re.escape(w)}\w{{0,4}}?{_HERE_AFTER}", q)}
+    said = {w for w in words if re.search(rf"{re.escape(w)}{_BETWEEN}{{0,4}}?{_HERE_AFTER}", q)}
     if said:
         here = " ".join(said)
     mine = said | {w for w in words if w in here}

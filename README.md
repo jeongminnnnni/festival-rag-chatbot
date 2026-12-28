@@ -31,5 +31,6 @@ API 키 없이 화면과 흐름만 보려면 `LLM_MODE=mock`, `EMBED_MODE=mock`�
 
 ```bash
 .venv/bin/python tests/test_router.py   # LLM·DB 없이 실행
+.venv/bin/python tests/test_location.py # LLM·DB 없이 실행
 .venv/bin/python tests/test_admin.py    # 축제 데이터 적재 필요
 ```
