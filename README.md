@@ -48,6 +48,16 @@ FAQ_THRESHOLD=0.92
 .venv/bin/python ingest.py <축제 ID>
 ```
 
+## 배포 (Render 무료 플랜)
+
+설정은 `render.yaml` 에 있습니다.
+
+1. Render 대시보드에서 **New → Blueprint** 로 이 저장소를 고릅니다.
+2. `LLM_API_KEY`(Gemini 키)와 `ADMIN_PASSWORD`(긴 무작위 값)를 입력합니다.
+3. 배포가 끝나면 `/api/admin/status` 의 `proxy_hops` 값으로 `PROXY_COUNT` 를 맞춥니다.
+
+무료 플랜은 15분 동안 접속이 없으면 잠들고, 그때 대화 로그·FAQ·어드민 설정이 초기화됩니다.
+
 ## 테스트
 
 ```bash

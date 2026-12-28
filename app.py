@@ -156,6 +156,8 @@
     - 안전 질문(미아·응급·화재·다툼)은 한도를 넘어도 고정 문구로 답함. LLM 을 부르지 않으므로 비용이 없음
     - 공용 와이파이·통신사망은 여러 사람이 IP 하나를 함께 쓰므로 IP 한도를 대화 한도보다 넉넉히 둠
     - 프록시(호스팅·Cloudflare Tunnel) 뒤에서는 PROXY_COUNT 를 정해야 방문객 IP 로 셈. 안 정하면 모두가 한 IP 로 보임
+      맞추는 법: PROXY_COUNT 를 넉넉히(5) 두고 브라우저로 /api/admin/status 를 열어 proxy_hops 를 봄 → 그 수로 바꿈
+      WARNING: 실제보다 크게 두면 방문객이 X-Forwarded-For 를 붙여 IP 를 속일 수 있음
 
 [7] 축제 설정 파일 (festivals/{id}.json)
     서버 시작 때 festivals/*.json 을 모두 읽음 (load_festivals).
@@ -556,6 +558,8 @@ def _admin_status() -> dict:
             "contacts": {"staff_contact": festival.get("staff_contact"),
                          "emergency_contacts": festival.get("emergency_contacts") or [],
                          "is_default": db.get_contacts(festival_id) is None},
+            # X-Forwarded-For 에 남은 주소 수 (PROXY_COUNT 까지만 보임). PROXY_COUNT 를 맞출 때 봄
+            "proxy_hops": len([h for h in request.headers.get("X-Forwarded-For", "").split(",") if h.strip()]),
             "inquiry_types": router.INQUIRY_TYPES + [router.OTHER_TYPE],
             "festivals": [{"id": f["id"], "name": f["name"]} for f in FESTIVALS.values()],
             "llm": {"mode": llm.LLM_MODE, "model": llm.model_name(), "embed": llm.embed_model_name()}}
