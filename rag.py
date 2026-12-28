@@ -201,6 +201,8 @@ def _get(festival_id: str) -> dict:
 def embed_query(query: str) -> list[float]:
     """질문 임베딩. FAQ 조회와 검색에 같은 벡터를 쓰도록 한 번만 계산함.
 
+    임베딩 서버가 외부 API 일 수 있으므로 개인정보를 가린 글을 보냄 (db.mask_pii).
+
     Args:
         query: 질문
     Returns:
@@ -208,7 +210,7 @@ def embed_query(query: str) -> list[float]:
     Raises:
         llm.LLMError: 임베딩 서버 호출 실패
     """
-    return llm.embed([query])[0]
+    return llm.embed([db.mask_pii(query)])[0]
 
 
 def faq_lookup(festival_id: str, query_vec: list[float], include_test: bool = False) -> dict | None:
@@ -370,7 +372,7 @@ def build_messages(festival: dict, question: str, chunks: list[dict], history: l
     """LLM 에 보낼 메시지와, 그중 실제로 넣은 근거 청크.
 
     구성은 머리 주석 [2]. 근거 청크는 순서대로 넣되, 프롬프트가 PROMPT_MAX_CHARS 를 넘게 하는 청크는 건너뜀
-    (첫 청크는 항상 넣음).
+    (첫 청크는 항상 넣음). 방문객이 쓴 글(질문·직전 대화·현재 위치)은 개인정보를 가림 (외부 LLM 으로 나가므로).
 
     Args:
         festival: 응대용 축제 설정
@@ -387,6 +389,9 @@ def build_messages(festival: dict, question: str, chunks: list[dict], history: l
     Returns:
         (messages, used). messages 는 OpenAI 형식 [{"role", "content"}], used 는 실제로 넣은 근거 청크
     """
+    # 시스템 프롬프트에는 안내팀 번호가 있으므로 메시지 전체가 아니라 방문객 글만 가림
+    question, current_location = db.mask_pii(question), db.mask_pii(current_location)
+    history = [{**m, "content": db.mask_pii(m["content"])} for m in history]
     contact = contact_text(festival)        # "행사장 본부(…) 또는 안내팀(번호)"
     phone_rule = PHONE_RULE.format(staff_phone=festival["staff_phone"]) if festival["staff_phone"] else NO_PHONE_RULE
     parts = [SYSTEM_PROMPT.format(name=festival["name"], info_desk=festival["info_desk"], contact=contact,

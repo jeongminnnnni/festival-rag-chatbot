@@ -601,7 +601,7 @@ def load_kb(festival_id: str, chunks: list[dict]) -> None:
         llm.LLMError: 임베딩 서버 호출이 실패했을 때 (이때는 기존 컬렉션을 지우지 않음)
     """
     texts = [c["text"] for c in chunks]
-    embeddings = llm.embed(texts)    # 임베딩이 실패하면 기존 컬렉션을 지우기 전에 멈춤
+    embeddings = llm.embed(texts, document=True)    # 임베딩이 실패하면 기존 컬렉션을 지우기 전에 멈춤
 
     client = chroma_client()
     drop_collection(client, festival_id)

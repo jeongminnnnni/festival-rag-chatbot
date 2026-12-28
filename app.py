@@ -83,9 +83,12 @@
         ADMIN_PASSWORD       어드민 비밀번호 (아이디 admin). 비우면 어드민 503. 코드·로그에 남기지 않음
         LLM_MODE             mock(가짜 답변) | openai
         LLM_BASE_URL         OpenAI 호환 API 주소, /v1 까지
+        LLM_API_KEY          API 키 (Gemini 등). 비우면 인증 헤더 없이 부름
         LLM_MODEL            답변 생성 모델 (openai 모드에서 필수)
+        LLM_MAX_TOKENS       답변 길이 상한 (기본 800, 추론 토큰 포함)
         LLM_MAX_CONCURRENCY  LLM 동시 호출 수 (기본 2)
         EMBED_MODE           mock(가짜 벡터) | openai. 바꾸면 다시 적재
+        EMBED_API_KEY        임베딩 서버가 답변 서버와 다를 때의 API 키
         EMBED_MODEL          임베딩 모델. 바꾸면 다시 적재, FAQ 도 다시 임베딩
         FAQ_THRESHOLD        FAQ 캐시 적용 기준 코사인 유사도 (기본 0.85)
 
@@ -122,8 +125,9 @@
 [6] 보안·개인정보
     - 개인정보 가림: 대화를 DB 에 저장하기 전에 주민번호·카드번호·전화번호·이메일·차량번호를 [전화번호] 같은 표시로 바꿈
       (db.mask_pii. 가리는 값은 db.py 머리 주석 [1])
-      NOTE: LLM·임베딩 서버로 보내는 이번 질문은 가리지 않음 (직전 대화는 DB 에서 읽어 이미 가린 값).
-      외부 LLM API 로 바꾸면 질문 원문이 밖으로 나가므로 그때는 보내기 전에 가릴지 검토
+    - LLM·임베딩 서버로 보내는 방문객 글(질문·직전 대화·현재 위치)도 같은 규칙으로 가림 (rag.embed_query, rag.build_messages).
+      분류(router)는 서버 안에서만 하므로 원문으로 함 ("[차량번호]" 의 '차량' 이 주차 키워드에 걸리지 않게)
+      NOTE: 정규식이라 이름·주소·계좌번호는 가리지 못함
     - ChromaDB 사용 통계(텔레메트리) 전송도 끔 (ingest.chroma_client)
     - 어드민 접근
         - Basic Auth (아이디 admin, 비밀번호 .env 의 ADMIN_PASSWORD). 비밀번호는 코드·로그에 남기지 않음.
@@ -687,7 +691,7 @@ def _faq_public(item: dict) -> dict:
 def _embed_question(question: str):
     """질문 하나를 임베딩함 → (벡터, None). 임베딩 서버 오류면 (None, 502 오류 응답)."""
     try:
-        return llm.embed([question])[0], None
+        return rag.embed_query(question), None
     except llm.LLMError as e:
         return None, (jsonify(error=f"임베딩 서버 오류로 저장하지 못했어요: {e}"), 502)
 

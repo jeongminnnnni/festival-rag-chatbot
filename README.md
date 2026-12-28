@@ -11,9 +11,11 @@
 ## 상태
 
 - [x] 엔진·화면 코드
-- [ ] 가상 축제 데이터 (`data/{id}/{id}_kb.md`, `festivals/{id}.json`, `festivals/{id}_location.md`)
-- [ ] Gemini API 연동
-- [ ] LLM 전송 전 개인정보 마스킹
+- [x] 가상 축제 데이터 `spring-fest` (`data/{id}/{id}_kb.md`, `festivals/{id}.json`, `festivals/{id}_location.md`)
+- [ ] 두 번째 가상 축제 `harbor-fest` (`tests/test_admin.py` 에 필요)
+- [x] Gemini API 연동 코드
+- [ ] 실제 키로 답변 품질·`FAQ_THRESHOLD` 확인
+- [x] LLM 전송 전 개인정보 마스킹 (전화·주민·카드·차량번호, 이메일)
 
 ## 실행
 
@@ -27,10 +29,28 @@ cp .env.example .env              # PORT, ADMIN_PASSWORD 등 채우기
 
 API 키 없이 화면과 흐름만 보려면 `LLM_MODE=mock`, `EMBED_MODE=mock`으로 두세요.
 
+Gemini 를 쓰려면 `.env` 에 아래처럼 넣고, 확인한 뒤 지식베이스를 다시 적재합니다.
+
+```
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+LLM_API_KEY=<발급받은 키>
+LLM_MODE=openai
+LLM_MODEL=gemini-3.5-flash-lite
+LLM_MAX_TOKENS=2048
+EMBED_MODE=openai
+EMBED_MODEL=gemini-embedding-2
+```
+
+```bash
+.venv/bin/python llm.py                 # 키·모델 확인
+.venv/bin/python ingest.py <축제 ID>
+```
+
 ## 테스트
 
 ```bash
 .venv/bin/python tests/test_router.py   # LLM·DB 없이 실행
 .venv/bin/python tests/test_location.py # LLM·DB 없이 실행
+.venv/bin/python tests/test_llm.py      # 가짜 서버로 실행 (키 필요 없음)
 .venv/bin/python tests/test_admin.py    # 축제 데이터 적재 필요
 ```
