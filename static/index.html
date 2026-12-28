@@ -47,6 +47,7 @@
       - /api/chat: EventSource 는 POST 를 못 쓰므로 fetch 응답 본문을 직접 읽어 빈 줄 단위로 나눔
         이벤트 형식은 chat.py 머리 주석 [2]
           400 + code "invalid_session"   세션 만료(어드민이 축제를 바꿈 등) → 새 세션을 받아 같은 질문을 한 번 다시 보냄
+          429                            횟수 제한. 서버가 준 error 문구를 그대로 보여 줌
           그 밖의 400                    서버가 준 error 문구를 그대로 보여 줌
           그 밖의 실패 응답              "서버 오류가 났어요" 문구
       - /api/feedback: 다시 누르면 덮어씀. 실패하면 버튼을 다시 켬
@@ -271,6 +272,7 @@ async function openSession(reuse) {
     body: JSON.stringify({ session_uuid: reuse ? loadUuid() : null }),
   });
   const data = await res.json();
+  if (!res.ok) throw new ShownError(data.error || "서버 오류가 났어요. 잠시 후 다시 시도해 주세요.");
   sessionUuid = data.session_uuid;
   saveUuid(sessionUuid);
   applyFestival(data.festival);
@@ -389,6 +391,7 @@ async function ask(question) {
       await openSession(false);           // 만료된 대화 → 새 세션으로 한 번 다시 보냄
       res = await postChat(question);
     }
+    if (res.status === 429) throw new ShownError((await res.json()).error);    // 횟수 제한 안내
     if (!res.ok) throw new ShownError("서버 오류가 났어요. 잠시 후 다시 시도해 주세요.");
     await readAnswer(res, bubble);
   } catch (e) {
@@ -535,12 +538,14 @@ function updateInput() {
 }
 
 $("new-chat").addEventListener("click", () => {
-  if (!busy) startScreen(false);
+  if (!busy) startScreen(false).catch(showStartError);
 });
 
-startScreen(true).catch(() => {
-  addBot("챗봇 서버에 연결하지 못했어요. 잠시 후 새로고침해 주세요.");
-});
+function showStartError(e) {
+  addBot(e instanceof ShownError ? e.message : "챗봇 서버에 연결하지 못했어요. 잠시 후 새로고침해 주세요.");
+}
+
+startScreen(true).catch(showStartError);
 </script>
 </body>
 </html>

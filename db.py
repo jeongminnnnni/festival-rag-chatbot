@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS messages (
     model            TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_uuid, id);
+CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at);
 CREATE TABLE IF NOT EXISTS feedback (
     message_id INTEGER PRIMARY KEY REFERENCES messages(id),
     resolved   INTEGER NOT NULL,          -- 1 해결됐어요 / 0 아니요
@@ -342,6 +343,13 @@ def add_message(session_uuid: str, festival_id: str, role: str, content: str, *,
              mask_pii(_join(keywords)), linked_page, handling_type, int(realtime_request),
              int(cache_hit), latency_ms, _join(source_doc_ids), model))
     return cur.lastrowid
+
+
+def questions_today() -> int:
+    """오늘(서버 현지 날짜) 받은 질문 수. 모든 축제·테스트 대화 포함 (하루 한도용, app.chat_limit)."""
+    with connect() as conn:
+        return conn.execute("SELECT COUNT(*) FROM messages WHERE created_at >= date('now', 'localtime') AND role = 'user'"
+                            ).fetchone()[0]
 
 
 def recent_turns(session_uuid: str, turns: int = 3) -> list[dict]:

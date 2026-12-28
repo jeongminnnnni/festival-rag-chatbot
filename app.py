@@ -36,6 +36,7 @@
      ├─ rag.py              하이브리드 검색(BM25 + 벡터 → RRF), FAQ 캐시 조회, 프롬프트 만들기
      ├─ location.py         위치 응대: 되묻기, 사용자 위치 알아듣기, 경로 행 고르기, 위치 규칙 프롬프트
      ├─ llm.py              LLM 호출 (답변 생성·임베딩, OpenAI 호환 API). mock 모드 포함
+     ├─ limits.py           요청 횟수 제한 (세션·IP별)
      ├─ db.py               SQLite: 설정·세션·대화 로그·피드백·FAQ 캐시, 개인정보 마스킹
      ├─ ingest.py           지식베이스 적재 명령 (서버와 따로 실행)
      ├─ static/             공개 파일: index.html(방문객 화면), fonts/(Pretendard 경량판, LICENSE.txt)
@@ -90,6 +91,7 @@
         EMBED_MODE           mock(가짜 벡터) | openai. 바꾸면 다시 적재
         EMBED_API_KEY        임베딩 서버가 답변 서버와 다를 때의 API 키
         EMBED_MODEL          임베딩 모델. 바꾸면 다시 적재, FAQ 도 다시 임베딩
+        RATE_*, PROXY_COUNT  요청 횟수 제한 ([6-1])
         FAQ_THRESHOLD        FAQ 캐시 적용 기준 코사인 유사도 (기본 0.85)
 
 [5] API 목록
@@ -141,9 +143,19 @@
     - WARNING: 운영 전에 보완할 것
         - HTTPS 가 없으면 Basic Auth 비밀번호가 암호화되지 않고 오감
           → HTTPS 뒤에 두거나 별도 로그인으로 교체 (admin_required)
-        - 로그아웃 기능이 없음 (브라우저를 닫으면 풀림). 비밀번호 반복 시도 제한도 없음 → 긴 무작위 비밀번호를 씀
-        - 공개 API 에 IP별 요청 횟수 제한이 없음 → 앞단(프록시)에서 제한
+        - 로그아웃 기능이 없음 (브라우저를 닫으면 풀림)
         - CORS 설정이 없음 → 지금은 같은 주소에서 연 화면만 API 를 부를 수 있음
+
+[6-1] 요청 횟수 제한 (limits.py. 넘으면 429 + Retry-After)
+        대상                한도 (기본)                    .env 키
+        대화 하나의 질문    1분 10번                       RATE_SESSION_PER_MIN
+        IP 하나의 질문      1분 60번                       RATE_IP_PER_MIN
+        IP 하나의 새 대화   1분 60번                       RATE_IP_PER_MIN (따로 셈)
+        하루 전체 질문      1000번 (DB 로 세어 재시작해도 이어짐, 자정에 풀림)  RATE_DAILY_TOTAL
+        어드민 로그인 실패  IP 하나에 5분 10번             (고정)
+    - 안전 질문(미아·응급·화재·다툼)은 한도를 넘어도 고정 문구로 답함. LLM 을 부르지 않으므로 비용이 없음
+    - 공용 와이파이·통신사망은 여러 사람이 IP 하나를 함께 쓰므로 IP 한도를 대화 한도보다 넉넉히 둠
+    - 프록시(호스팅·Cloudflare Tunnel) 뒤에서는 PROXY_COUNT 를 정해야 방문객 IP 로 셈. 안 정하면 모두가 한 IP 로 보임
 
 [7] 축제 설정 파일 (festivals/{id}.json)
     서버 시작 때 festivals/*.json 을 모두 읽음 (load_festivals).
@@ -232,7 +244,7 @@ import logging
 import os
 import re
 import sys
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -240,6 +252,7 @@ from flask import Flask, Response, jsonify, make_response, request, send_from_di
 
 import chat
 import db
+import limits
 import llm
 import location
 import rag
@@ -261,6 +274,16 @@ THREADS = 8             # waitress 스레드 수. SSE 답변 하나가 끝날 �
 ADMIN_USER = "admin"    # Basic Auth 아이디 (고정)
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")    # 비워 두면 어드민 화면·API 모두 503
 LOG_PAGE_SIZE = 50      # 어드민 로그 한 번에 내려 줄 건수 (더 보기 단위)
+
+# 요청 횟수 제한 (머리 주석 [6-1]). 0 이면 제한하지 않음
+RATE_SESSION_PER_MIN = int(os.getenv("RATE_SESSION_PER_MIN", "10"))
+RATE_IP_PER_MIN = int(os.getenv("RATE_IP_PER_MIN", "60"))
+RATE_DAILY_TOTAL = int(os.getenv("RATE_DAILY_TOTAL", "1000"))
+PROXY_COUNT = int(os.getenv("PROXY_COUNT", "0"))        # 앞에 있는 프록시 수
+chat_by_session = limits.Limiter(RATE_SESSION_PER_MIN, 60)
+chat_by_ip = limits.Limiter(RATE_IP_PER_MIN, 60)
+session_by_ip = limits.Limiter(RATE_IP_PER_MIN, 60)
+login_fails = limits.Limiter(10, 300)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("app")
@@ -365,6 +388,26 @@ def active_session(session_uuid) -> dict | None:
     return session
 
 
+def too_many(message: str, wait: int) -> Response:
+    """429 응답. wait 는 다시 해도 되는 때까지 남은 초 (Retry-After)."""
+    resp = jsonify(error=message, code="too_many")
+    resp.status_code = 429
+    resp.headers["Retry-After"] = str(wait)
+    return resp
+
+
+def chat_limit(session_uuid: str, festival: dict) -> Response | None:
+    """질문 횟수 한도를 넘었으면 429 응답, 아니면 None (횟수를 셈)."""
+    if 0 < RATE_DAILY_TOTAL <= db.questions_today():
+        log.warning("하루 질문 한도 %d 번을 넘음", RATE_DAILY_TOTAL)
+        now = datetime.now()
+        midnight = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
+        return too_many(f"오늘 챗봇이 답할 수 있는 횟수를 모두 썼어요. {rag.contact_text(festival)}에 문의해 주세요.",
+                        int((midnight - now).total_seconds()) + 1)
+    wait = chat_by_session.hit(session_uuid) or chat_by_ip.hit(limits.ip_key(request.remote_addr))
+    return too_many(f"질문이 너무 빨라요. {wait}초 뒤에 다시 물어봐 주세요.", wait) if wait else None
+
+
 # ---------- 공개 화면·API ----------
 
 @app.get("/")
@@ -386,6 +429,7 @@ def api_session():
         200 {"session_uuid",
              "history": [{"role": "user"|"assistant", "content"}, ...] (최근 SHOWN_TURNS 턴, 오래된 것부터),
              "festival": 활성 축제 설정 중 PUBLIC_KEYS (어드민이 바꾼 연락처 반영)}
+        429 {"error", "code": "too_many"}: 한 IP 에서 새 대화를 너무 많이 만듦 (이어 쓰기는 세지 않음)
     """
     body = request.get_json(silent=True) or {}
     session = active_session(body.get("session_uuid"))
@@ -393,6 +437,9 @@ def api_session():
         session_uuid = session["session_uuid"]
         history = db.recent_turns(session_uuid, SHOWN_TURNS)
     else:
+        wait = session_by_ip.hit(limits.ip_key(request.remote_addr))
+        if wait:
+            return too_many(f"새 대화를 너무 많이 시작했어요. {wait}초 뒤에 다시 해 주세요.", wait)
         session_uuid, history = db.create_session(), []
     festival = festival_config(db.get_festival_id())
     return jsonify(session_uuid=session_uuid, history=history,
@@ -410,6 +457,7 @@ def api_chat():
         400 {"error"}: 빈 질문, 300자 초과
         400 {"error", "code": "invalid_session"}: 없는 세션이거나 활성 축제가 바뀜
             → 화면이 새 세션을 받아 같은 질문을 한 번 다시 보냄
+        429 {"error", "code": "too_many"}: 횟수 제한 (머리 주석 [6-1]). 안전 질문은 막지 않음
     """
     body = request.get_json(silent=True) or {}
     question = str(body.get("message") or "").strip()
@@ -422,8 +470,14 @@ def api_chat():
     if session is None:
         return jsonify(error="대화가 만료됐어요. 새 대화를 시작해 주세요.", code="invalid_session"), 400
 
+    festival = festival_config(session["festival_id"])
+    if not router.check_safety(question)[0]:        # 미아·응급 등은 한도를 넘어도 항상 답함
+        blocked = chat_limit(session["session_uuid"], festival)
+        if blocked:
+            return blocked
+
     # no-cache·X-Accel-Buffering: 브라우저·프록시(nginx 등)가 답변을 모아 두지 않고 바로 흘려보내게 함
-    return Response(chat.answer(session, festival_config(session["festival_id"]), question),
+    return Response(chat.answer(session, festival, question),
                     mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -462,14 +516,21 @@ def admin_required(view):
         view: 감쌀 Flask 뷰 함수
     Returns:
         감싼 뷰. 인증 실패면 401 (WWW-Authenticate 로 브라우저 로그인 창을 띄움),
-        ADMIN_PASSWORD 가 비었으면 503 (둘 다 text/plain)
+        ADMIN_PASSWORD 가 비었으면 503, 비밀번호를 여러 번 틀린 IP 면 429 (모두 text/plain)
     """
     @functools.wraps(view)
     def wrapper(*args, **kwargs):
         if not ADMIN_PASSWORD:
             return Response("ADMIN_PASSWORD 가 .env 에 없어 어드민을 쓸 수 없습니다.", 503, mimetype="text/plain")
+        ip = limits.ip_key(request.remote_addr)
+        wait = login_fails.wait(ip)         # 막힌 동안에는 맞는 비밀번호도 받지 않음 (맞았는지 알 수 없게)
+        if wait:
+            return Response(f"로그인을 여러 번 틀렸습니다. {wait}초 뒤에 다시 하세요.", 429, mimetype="text/plain",
+                            headers={"Retry-After": str(wait)})
         auth = request.authorization
         if not (auth and _same(auth.username, ADMIN_USER) and _same(auth.password, ADMIN_PASSWORD)):
+            if auth:                        # 로그인 창을 띄우기 전의 첫 요청은 세지 않음
+                login_fails.hit(ip)
             return Response("로그인이 필요합니다.", 401, mimetype="text/plain",
                             headers={"WWW-Authenticate": 'Basic realm="chatbot-admin", charset="UTF-8"'})
         resp = make_response(view(*args, **kwargs))
@@ -840,4 +901,7 @@ if __name__ == "__main__":
         sys.exit("[오류] .env 에 할당받은 포트를 PORT=번호 로 적으세요")
     # WARNING: Flask debug 모드(app.run(debug=True))는 쓰지 않음 (원격 코드 실행 취약점). 실행은 waitress 로만
     # 0.0.0.0 = 서버의 모든 주소에서 받음. 외부 공개 범위는 방화벽·프록시로 정함
-    serve(app, host="0.0.0.0", port=int(port), threads=THREADS)
+    # PROXY_COUNT: X-Forwarded-For 의 뒤에서 그 수만큼 앞에 있는 주소를 방문객 IP 로 봄 (0 이면 헤더를 믿지 않음)
+    proxy = {"trusted_proxy": "*", "trusted_proxy_count": PROXY_COUNT,
+             "trusted_proxy_headers": {"x-forwarded-for"}} if PROXY_COUNT > 0 else {}
+    serve(app, host="0.0.0.0", port=int(port), threads=THREADS, clear_untrusted_proxy_headers=True, **proxy)

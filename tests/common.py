@@ -9,11 +9,13 @@ tests/ 의 모든 시험 파일이 이 모듈을 불러 씀.
     test_router.py  규칙 분류 (router.py)                     안 씀             필요 없음
     test_location.py  있는 곳 알아듣기 (location.py)          안 씀             필요 없음
     test_llm.py     API 키·오류 처리·전송 전 개인정보 가림    가짜 서버          필요 없음 (임시로 적재)
+    test_limits.py  요청 횟수 제한                            가짜              필요 없음 (임시로 적재)
     test_admin.py   어드민 로그인·보안·로그 조회·연락처·FAQ   가짜              필요
 
     .venv/bin/python tests/test_router.py
     .venv/bin/python tests/test_location.py
     .venv/bin/python tests/test_llm.py
+    .venv/bin/python tests/test_limits.py
     .venv/bin/python tests/test_admin.py
 
     - 자동 시험(test_*.py)은 끝에 "n/n 통과" 를 출력하고, 하나라도 실패하면 종료 코드 1
@@ -26,6 +28,7 @@ tests/ 의 모든 시험 파일이 이 모듈을 불러 씀.
         location.py                 test_location.py
         app.py 어드민·db.py         test_admin.py
         llm.py·rag.py·db.mask_pii   test_llm.py
+        limits.py·app.chat_limit    test_limits.py
 
 [2] 임시 DB·필요 조건
     - DB: tempfile 임시 폴더의 test.db. start_app() 이 db.DB_PATH 를 바꾼 뒤 app 을 불러옴. 프로세스가 끝나면 지워짐
@@ -63,6 +66,8 @@ def start_app(admin_password: str = "", mock_llm: bool = True):
     if mock_llm:
         os.environ["LLM_MODE"] = "mock"     # .env 보다 먼저 정해 두면 .env 값이 덮어쓰지 않음
     os.environ["ADMIN_PASSWORD"] = admin_password
+    for key in ("RATE_SESSION_PER_MIN", "RATE_IP_PER_MIN", "RATE_DAILY_TOTAL"):
+        os.environ[key] = "0"               # 시험이 횟수 제한에 걸리지 않게 끔 (test_limits.py 는 직접 켬)
     import db
     db.DB_PATH = Path(_tmp.name) / "test.db"
     import app                              # app 을 불러오는 순간 DB 를 만들고 축제 컬렉션을 메모리에 올림

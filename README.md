@@ -15,6 +15,7 @@
 - [ ] 두 번째 가상 축제 `harbor-fest` (`tests/test_admin.py` 에 필요)
 - [x] Gemini API 연동 코드
 - [x] 실제 키로 답변·`FAQ_THRESHOLD` 확인 (예시 질문 기준)
+- [x] 요청 횟수 제한 (대화·IP·하루 전체)
 - [x] LLM 전송 전 개인정보 마스킹 (전화·주민·카드·차량번호, 이메일)
 
 ## 실행
@@ -53,5 +54,6 @@ FAQ_THRESHOLD=0.92
 .venv/bin/python tests/test_router.py   # LLM·DB 없이 실행
 .venv/bin/python tests/test_location.py # LLM·DB 없이 실행
 .venv/bin/python tests/test_llm.py      # 가짜 서버로 실행 (키 필요 없음)
+.venv/bin/python tests/test_limits.py   # 요청 횟수 제한 (키 필요 없음)
 .venv/bin/python tests/test_admin.py    # 축제 데이터 적재 필요
 ```
