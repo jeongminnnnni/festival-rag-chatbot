@@ -10,12 +10,14 @@ tests/ 의 모든 시험 파일이 이 모듈을 불러 씀.
     test_location.py  있는 곳 알아듣기 (location.py)          안 씀             필요 없음
     test_llm.py     API 키·오류 처리·전송 전 개인정보 가림    가짜 서버          필요 없음 (임시로 적재)
     test_limits.py  요청 횟수 제한                            가짜              필요 없음 (임시로 적재)
+    test_links.py   답변 아래 연결 페이지                     가짜              필요 없음 (임시로 적재)
     test_admin.py   어드민 로그인·보안·로그 조회·연락처·FAQ   가짜              필요
 
     .venv/bin/python tests/test_router.py
     .venv/bin/python tests/test_location.py
     .venv/bin/python tests/test_llm.py
     .venv/bin/python tests/test_limits.py
+    .venv/bin/python tests/test_links.py
     .venv/bin/python tests/test_admin.py
 
     - 자동 시험(test_*.py)은 끝에 "n/n 통과" 를 출력하고, 하나라도 실패하면 종료 코드 1
@@ -29,6 +31,7 @@ tests/ 의 모든 시험 파일이 이 모듈을 불러 씀.
         app.py 어드민·db.py         test_admin.py
         llm.py·rag.py·db.mask_pii   test_llm.py
         limits.py·app.chat_limit    test_limits.py
+        page_links·static/site/     test_links.py
 
 [2] 임시 DB·필요 조건
     - DB: tempfile 임시 폴더의 test.db. start_app() 이 db.DB_PATH 를 바꾼 뒤 app 을 불러옴. 프로세스가 끝나면 지워짐

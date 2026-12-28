@@ -20,7 +20,7 @@
       - 대화 영역: 첫 인사(welcome) → 이전 대화(직전 10턴, app.SHOWN_TURNS) → 빠른 질문 칩(quick_questions)
       - 답변 말풍선: token 이벤트 글자를 오는 대로 채우고, done 이벤트를 받으면 아래를 차례로 붙임
           참고 자료     검색 1·2위 근거의 제목(쪽). 나머지는 로그 source_doc_ids 에만 남음
-          연결 페이지   linked_page 가 http(s) 주소일 때만 새 탭 링크. 글자는 linked_label,
+          연결 페이지   linked_page 가 http(s) 주소나 이 서버의 경로(/...)일 때만 새 탭 링크. 글자는 linked_label,
                         없으면 "축제 페이지에서 자세히 보기"
           피드백        해결됐어요 / 아니요. message_id·handling_type 이 있을 때만 (되묻기·대체 문구는 없음)
           칩            서버가 준 chips (위치 선택, 대체 문구의 빠른 질문 등). 누르면 그 글을 질문으로 보냄
@@ -468,7 +468,7 @@ function showDone(bubble, d) {
       const names = d.sources.slice(0, 2).map((s) => s.pages ? `${s.title}(${s.pages.replaceAll(",", "·")})` : s.title);
       meta.append(el("div", "", "참고 자료: " + names.join(", ")));
     }
-    if (d.linked_page && /^https?:\/\//.test(d.linked_page)) {
+    if (d.linked_page && /^(https?:\/\/|\/(?!\/))/.test(d.linked_page)) {
       const a = el("a", "", (d.linked_label || "축제 페이지에서 자세히 보기") + " →");   // 링크 글자: 서버가 정한 linked_label (축제 설정 link_labels 등)
       a.href = d.linked_page;
       a.target = "_blank";

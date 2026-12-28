@@ -80,7 +80,7 @@ festival_id: spring-fest
 - 관람료: 무료 [원문, p2]
 
 ## [부스·존] 보물찾기
-페이지: [보물찾기 예약하기](https://example.com/spring-fest/treasure)
+페이지: [보물찾기 예약하기](/static/site/spring-fest.html#treasure)
 - 내용: 벚꽃길에 숨긴 보물 쪽지를 찾아 선물로 바꾸는 체험 [원문, p5]
 - 운영 시간: 매일 11:00, 13:00, 15:00 (하루 3회, 회당 40분) [원문, p5]
 - 모이는 곳: 체험존 1번 부스 [원문, p5]

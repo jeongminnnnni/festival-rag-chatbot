@@ -1,5 +1,5 @@
 {
-  "_note": "데모용 가상 축제. 전화번호(000)와 example.com 주소는 자리만 채운 값이라 실제로 연결되지 않음",
+  "_note": "데모용 가상 축제. 전화번호(000)는 자리만 채운 값. page_links 는 목업 페이지(static/site/spring-fest.html)의 항목별 위치",
   "id": "spring-fest",
   "name": "2027 달빛호수 봄꽃축제",
   "short_name": "달빛호수 봄꽃축제",
@@ -21,13 +21,13 @@
     { "label": "경찰", "phone": "112" }
   ],
   "page_links": {
-    "home": "https://example.com/spring-fest",
-    "행사기본정보": "https://example.com/spring-fest/about",
-    "프로그램·공연": "https://example.com/spring-fest/program",
-    "부스·존": "https://example.com/spring-fest/booth",
-    "편의시설": "https://example.com/spring-fest/facility",
-    "교통·주차": "https://example.com/spring-fest/parking",
-    "운영·안전": "https://example.com/spring-fest/safety"
+    "home": "/static/site/spring-fest.html",
+    "행사기본정보": "/static/site/spring-fest.html#about",
+    "프로그램·공연": "/static/site/spring-fest.html#program",
+    "부스·존": "/static/site/spring-fest.html#booth",
+    "편의시설": "/static/site/spring-fest.html#facility",
+    "교통·주차": "/static/site/spring-fest.html#parking",
+    "운영·안전": "/static/site/spring-fest.html#safety"
   },
   "link_labels": {
     "교통·주차": "교통·주차 안내 보기"

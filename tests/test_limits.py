@@ -9,7 +9,8 @@ import os
 import tempfile
 from pathlib import Path
 
-os.environ["EMBED_MODE"] = "mock"
+# ingest 를 불러오면 .env 를 읽으므로 그 전에 정해 둠 (늦으면 진짜 API 를 부름)
+os.environ["EMBED_MODE"] = os.environ["LLM_MODE"] = "mock"
 
 from common import ROOT, ask, check, finish, new_session, section, start_app
 

@@ -37,7 +37,8 @@ app.py 의 /api/chat 라우트가 answer() 를 부르고, answer() 가 내보내
     2. 운영 공지(notices) 의 link: 이번 질문에 걸렸거나, 직전 질문에 걸렸고 이번 질문이 주제를 새로 정하지 않는
        후속 질문일 때 (_follow_up). 목록 앞쪽 공지가 먼저
     3. 검색 1위 근거 섹션의 '페이지:' 줄 (카테고리가 같고 질문과 낱말이 겹칠 때, _chunk_page)
-    4. 카테고리별 page_links. 그 키가 없으면 home
+    4. 카테고리별 page_links. 그 키가 없으면 home.
+       축제와 관계없어 보이는 질문(키워드도 없고 근거와 낱말도 거의 안 겹침)은 검색 1위가 우연이라 home
     - 안전 라우터 답변: 연결 페이지 없음
     - FAQ 캐시 답변: FAQ 에 적은 연결 페이지, 없으면 4 (키워드로 정한 카테고리 기준)
     - 링크 글자(linked_label)는 축제 설정 link_labels 에 적은 것만. 없으면 null (화면 기본 글자)
@@ -229,13 +230,13 @@ def _plan(sid: str, festival: dict, query: str, history: list[dict], current_loc
     # 문의 유형도 키워드로 안 정해졌으면 검색 결과로 정함 (router.type_from_search)
     # 질문과 낱말이 겹치는 근거가 2개 미만이면 축제와 관계없는 질문("안녕하세요", "주식 추천해줘")으로 봄
     inquiry_type = r["inquiry_type"]
+    related = sum(1 for c in chunks if c["bm25_rank"]) >= 2
     if not inquiry_type:
-        related = sum(1 for c in chunks if c["bm25_rank"]) >= 2
         inquiry_type = router.type_from_search(query, category, related)
     # 연결 페이지 순서는 머리 주석 [1-1]
     # 혼잡도 페이지는 질문 키워드로 정한 카테고리가 교통·주차면 쓰지 않음 (검색으로 정한 카테고리는 보지 않음)
     congestion_page = r["congestion"] and r["category"] != "교통·주차" and rag.CONGESTION_LINK in festival["page_links"]
-    link = _link(festival, rag.CONGESTION_LINK if congestion_page else category)
+    link = _link(festival, rag.CONGESTION_LINK if congestion_page else category if r["category"] or related else "home")
     # 검색 1위 근거 섹션에 연결 페이지(kb.md 의 '페이지:' 줄)가 있으면 카테고리별 페이지 대신 그 페이지 (예: 체험 예약 페이지)
     page = None if congestion_page else _chunk_page(top, category)
     if page:

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<!-- 챗봇 답변의 연결 페이지로 쓰는 목업 (가상 축제). 주소 뒤 #id 는 festivals/spring-fest.json 의 page_links 와
+     spring-fest_kb.md 의 "페이지:" 줄이 가리킴. 내용은 kb.md 와 같게 맞춤 (tests/test_links.py 가 #id 를 확인) -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="format-detection" content="telephone=no">
+<title>달빛호수 봄꽃축제 (목업)</title>
+<style>
+  @font-face { font-family: "Pretendard"; font-weight: 400; font-display: swap; src: url("/static/fonts/Pretendard-Regular.subset.woff2") format("woff2"); }
+  @font-face { font-family: "Pretendard"; font-weight: 700; font-display: swap; src: url("/static/fonts/Pretendard-Bold.subset.woff2") format("woff2"); }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 104px; }
+  body { margin: 0; background: #FFF8FA; color: #333D4B; line-height: 1.6; word-break: keep-all;
+         font-family: Pretendard, system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+  .mock { position: sticky; top: 0; z-index: 1; padding: 8px 16px; background: #1F2C58; color: #fff; font-size: 13px; text-align: center; }
+  .hero { padding: 40px 20px; text-align: center; background: linear-gradient(#FFD9E5, #FFF8FA); }
+  h1 { margin: 0; font-size: 28px; color: #A8174F; }
+  .hero p { margin: 6px 0 0; }
+  nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 0 16px 16px; }
+  nav a { padding: 6px 14px; border-radius: 16px; background: #fff; color: #A8174F; text-decoration: none; font-size: 14px; }
+  main { max-width: 640px; margin: 0 auto; padding: 0 16px 40px; }
+  section { margin-bottom: 14px; padding: 18px 20px; border-radius: 16px; background: #fff; }
+  section:target { box-shadow: 0 0 0 2px #E0578A; }
+  h2 { margin: 0 0 8px; font-size: 18px; }
+  ul { margin: 0; padding-left: 18px; }
+  .btn { width: 100%; margin-top: 12px; padding: 12px; border: 0; border-radius: 12px; font: inherit; background: #E5E8EB; color: #5B6572; }
+</style>
+</head>
+<body>
+<div class="mock">포트폴리오용 목업이에요. 실제 현장에서는 업체가 만든 축제 화면을 이런 식으로 띄웠어요.</div>
+<div class="hero">
+  <h1>달빛호수 봄꽃축제</h1>
+  <p>2027. 4. 9.(금) ~ 4. 11.(일) · 새봄시 달빛호수공원</p>
+</div>
+<nav>
+  <a href="#about">축제 소개</a><a href="#program">공연</a><a href="#booth">체험·먹거리</a>
+  <a href="#treasure">보물찾기</a><a href="#facility">편의시설</a><a href="#parking">교통·주차</a><a href="#safety">안전</a>
+</nav>
+<main>
+  <section id="about"><h2>축제 소개</h2><ul>
+    <li>매일 10:00 ~ 21:00, 입장 무료 (일부 체험은 참가비)</li>
+    <li>비가 많이 오면 무대 공연과 불꽃놀이가 취소될 수 있어요</li>
+    <li>반려동물은 목줄(2m 이내)과 배변 봉투가 있으면 함께 올 수 있어요 (먹거리장터 제외)</li></ul></section>
+  <section id="program"><h2>공연 (호수무대)</h2><ul>
+    <li><b>금</b> 14:00 청소년 밴드 · 16:00 마술 · 18:30 개막식 · 19:00 개막 축하공연</li>
+    <li><b>토</b> 11:00 어린이 합창 · 14:00 봄꽃 노래자랑 · 17:00 거리 예술 · 19:00 봄밤 음악회 · 20:00 불꽃놀이</li>
+    <li><b>일</b> 11:00 가족 인형극 · 14:00 시민 동아리 · 17:00 통기타 · 19:00 폐막 공연</li></ul></section>
+  <section id="booth"><h2>체험·먹거리</h2><ul>
+    <li>화분 만들기 5,000원 · 얼굴 그림 3,000원 · 꽃 엽서 2,000원 · 꽃차 시음 무료</li>
+    <li>먹거리장터: 중앙광장 서쪽, 매일 11:00 ~ 20:30</li>
+    <li>특산물 판매장: 중앙광장 남쪽, 매일 10:00 ~ 18:00</li></ul></section>
+  <section id="treasure"><h2>보물찾기 예약</h2><ul>
+    <li>매일 11:00, 13:00, 15:00 (40분) · 체험존 1번 부스 · 무료</li>
+    <li>5세 이상, 초등학교 2학년 이하는 보호자와 함께</li>
+    <li>회당 온라인 예약 30명, 현장 접수 20명</li></ul>
+    <button class="btn" disabled>온라인 예약 (목업이라 동작하지 않아요)</button></section>
+  <section id="facility"><h2>편의시설</h2><ul>
+    <li>종합안내소: 중앙광장, 매일 09:30 ~ 21:00 (분실물, 유모차·휠체어 무료 대여)</li>
+    <li>화장실: 정문 옆, 체험존 뒤, 호수무대 옆</li>
+    <li>수유실: 종합안내소 안 · 의무실: 종합안내소 옆 천막</li></ul></section>
+  <section id="parking"><h2>교통·주차</h2><ul>
+    <li>제1주차장(정문 건너편) 200대 · 제2주차장(동문 앞) 120대 · 제3주차장(시민운동장) 500대, 모두 무료</li>
+    <li>무료 셔틀버스: 새봄역 2번 출구 → 제3주차장 → 정문, 09:30 ~ 21:30, 20분 간격</li>
+    <li>토요일 18:00 ~ 21:30 정문 앞 호수로 통제 (제1주차장 이용 불가)</li></ul></section>
+  <section id="safety"><h2>안전</h2><ul>
+    <li>운영본부와 미아보호소: 중앙광장 종합안내소 뒤 천막</li>
+    <li>안전요원: 정문, 호수무대, 벚꽃길, 체험존 (노란 조끼)</li>
+    <li>응급·화재 119 · 경찰 112</li></ul></section>
+</main>
+</body>
+</html>

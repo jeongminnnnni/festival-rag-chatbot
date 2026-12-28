@@ -65,5 +65,6 @@ FAQ_THRESHOLD=0.92
 .venv/bin/python tests/test_location.py # LLM·DB 없이 실행
 .venv/bin/python tests/test_llm.py      # 가짜 서버로 실행 (키 필요 없음)
 .venv/bin/python tests/test_limits.py   # 요청 횟수 제한 (키 필요 없음)
+.venv/bin/python tests/test_links.py    # 답변 아래 연결 페이지 (키 필요 없음)
 .venv/bin/python tests/test_admin.py    # 축제 데이터 적재 필요
 ```

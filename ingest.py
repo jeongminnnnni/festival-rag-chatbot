@@ -41,7 +41,8 @@
       제목의 "M월 D일" 이 date 메타데이터가 됨. 표 안에서 날짜를 나누지 않으므로 표 하나에 날짜가 여럿이면 dry-run 경고
     - 시간표 장소가 하나면 표 바로 위에 "장소: 주무대 [원문, p8]" 줄 (앞에 - 없이) → place 메타데이터
     - 넣지 않는 것: 추진 배경·전략, 홍보 계획, 예산, 추진 일정, 업무 분담, 담당자 개인 이름·휴대전화 번호
-    - 연결 페이지 (선택): 섹션 안에 "페이지: [링크 글자](https://...)" 한 줄 (글자 없이 "페이지: https://..." 도 됨). 섹션마다 하나
+    - 연결 페이지 (선택): 섹션 안에 "페이지: [링크 글자](https://...)" 한 줄 (글자 없이 "페이지: https://..." 도 됨).
+      이 서버의 페이지면 주소를 / 로 시작 (예: /static/site/...). 섹션마다 하나
         - 본문에서 빠져 LLM 에는 가지 않고, 청크 메타데이터 page_url·page_label 로 들어감
         - 그 섹션이 검색 1위 근거면 답변 아래 링크가 카테고리별 페이지(page_links) 대신 이 페이지가 됨 (예: 체험 예약 페이지)
         - 쓰이는 조건: 1위 근거의 카테고리가 질문의 카테고리와 같고 질문과 낱말이 겹칠 때 (chat._chunk_page)
@@ -357,11 +358,11 @@ def set_page(section: dict, line: str, no: int) -> None:
         line: '페이지:' 로 시작하는 줄
         no: 줄 번호 (오류 메시지용)
     Raises:
-        SystemExit: 주소가 http(s) 가 아니거나 한 섹션에 '페이지:' 줄이 두 개일 때
+        SystemExit: 주소가 http(s) 나 / 로 시작하지 않거나 한 섹션에 '페이지:' 줄이 두 개일 때
     """
     m = PAGE_LINE_RE.match(line.strip())
     url = m and (m.group("url") or m.group("bare"))
-    if not url or not url.startswith(("http://", "https://")):
+    if not url or not re.match(r"https?://|/(?!/)", url):       # /로 시작하면 이 서버의 페이지 (예: /static/site/...)
         sys.exit(f"[오류] {no}행: '페이지: [링크 글자](https://…)' 또는 '페이지: https://…' 형식이어야 합니다 → {line}")
     if section["page_url"]:
         sys.exit(f"[오류] {no}행: 섹션 '{section['title']}' 에 '페이지:' 줄이 두 개입니다 (섹션마다 하나)")
