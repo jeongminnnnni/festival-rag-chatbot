@@ -355,7 +355,7 @@ def questions_today() -> int:
 def recent_turns(session_uuid: str, turns: int = 3) -> list[dict]:
     """세션의 직전 대화를 읽음 (질문+답변 = 1턴).
 
-    LLM 에 넘길 멀티턴(chat.HISTORY_TURNS)과 새로고침 때 화면 복원(app.SHOWN_TURNS)에 씀.
+    LLM 에 넘길 멀티턴(chat._history)과 새로고침 때 화면 복원(chat.shown_history)에 씀.
 
     Args:
         session_uuid: 세션 UUID

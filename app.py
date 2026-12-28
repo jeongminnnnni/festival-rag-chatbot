@@ -429,7 +429,7 @@ def api_session():
         {"session_uuid": 브라우저에 저장해 둔 UUID 또는 null}
     Response:
         200 {"session_uuid",
-             "history": [{"role": "user"|"assistant", "content"}, ...] (최근 SHOWN_TURNS 턴, 오래된 것부터),
+             "history": [{"role": "user"|"assistant", "content", "failed"}, ...] (최근 SHOWN_TURNS 턴, 오래된 것부터),
              "festival": 활성 축제 설정 중 PUBLIC_KEYS (어드민이 바꾼 연락처 반영)}
         429 {"error", "code": "too_many"}: 한 IP 에서 새 대화를 너무 많이 만듦 (이어 쓰기는 세지 않음)
     """
@@ -437,7 +437,7 @@ def api_session():
     session = active_session(body.get("session_uuid"))
     if session:
         session_uuid = session["session_uuid"]
-        history = db.recent_turns(session_uuid, SHOWN_TURNS)
+        history = chat.shown_history(session_uuid, SHOWN_TURNS)
     else:
         wait = session_by_ip.hit(limits.ip_key(request.remote_addr))
         if wait:

@@ -23,6 +23,9 @@
           연결 페이지   linked_page 가 http(s) 주소나 이 서버의 경로(/...)일 때만 새 탭 링크. 글자는 linked_label,
                         없으면 "축제 페이지에서 자세히 보기"
           피드백        해결됐어요 / 아니요. message_id·handling_type 이 있을 때만 (되묻기·대체 문구는 없음)
+          다시 시도     실패한 답변(done 의 failed, 연결 끊김, 서버 오류, 분당 횟수 제한)에만. 질문을 다시 쓰지 않고
+                        그 자리에서 다시 답을 받음. 두 번째 실패부터는 10초 뒤에 눌리고 현장 안내처를 함께 알려 줌.
+                        새 질문을 보내면 사라짐
           칩            서버가 준 chips (위치 선택, 대체 문구의 빠른 질문 등). 누르면 그 글을 질문으로 보냄
       - LLM 이 쓴 마크다운 굵게(**)와 줄 끝 공백은 지우고 보여 줌 (tidy)
       - 입력창 아래 안내: 가상 축제 데모, 외부 AI 로 전송, 개인정보 입력 금지
@@ -48,7 +51,8 @@
       - /api/chat: EventSource 는 POST 를 못 쓰므로 fetch 응답 본문을 직접 읽어 빈 줄 단위로 나눔
         이벤트 형식은 chat.py 머리 주석 [2]
           400 + code "invalid_session"   세션 만료(어드민이 축제를 바꿈 등) → 새 세션을 받아 같은 질문을 한 번 다시 보냄
-          429                            횟수 제한. 서버가 준 error 문구를 그대로 보여 줌
+          429                            횟수 제한. 서버가 준 error 문구를 그대로 보여 줌. Retry-After 가 1분 이내면
+                                         그만큼 센 뒤 눌리는 "다시 시도" 버튼 (하루 한도는 버튼 없음)
           그 밖의 400                    서버가 준 error 문구를 그대로 보여 줌
           그 밖의 실패 응답              "서버 오류가 났어요" 문구
       - /api/feedback: 다시 누르면 덮어씀. 실패하면 버튼을 다시 켬
@@ -187,6 +191,15 @@
   }
   .feedback button:hover:not(:disabled) { background: var(--fill-hover); }
 
+  .retry {
+    display: block; margin-top: 10px;
+    border-radius: 12px;
+    background: var(--primary); color: #fff;
+    padding: 8px 16px; font-size: 14px; font-weight: 600;
+  }
+  .retry:disabled { opacity: 1; background: var(--fill); color: #6B7684; }
+  .msg:focus { outline: none; }      /* 다시 시도 뒤 화면 읽기 프로그램용으로만 초점을 줌 */
+
   /* ---------- 칩 (빠른 질문 등) ---------- */
   .chips { display: flex; flex-wrap: wrap; gap: 8px; align-self: flex-start; max-width: 100%; }
   .chips button {
@@ -259,6 +272,7 @@
 // 방문객 챗봇 화면 동작. 화면 구성·API·저장값은 파일 머리 주석 [1]~[3]
 const STORAGE_KEY = "chatbot_session_uuid";   // localStorage 키 (머리 주석 [3])
 const MAX_CHARS = 300;                        // 서버 app.MAX_QUESTION_CHARS 와 같은 값
+const RETRY_WAIT = 10;          // 다시 시도도 실패했을 때 다음 시도까지 쉬는 초 (분당 한도 초과면 바로 눌러도 또 실패함)
 const SHOW_COUNTER_FROM = 250;  // 글자 수는 한도에 가까워졌을 때만 보여 줌
 const $ = (id) => document.getElementById(id);
 
@@ -267,7 +281,14 @@ let busy = false;           // 답변을 받는 중에는 새 질문을 막음
 let infoDesk = "현장 안내처"; // '아니요' 피드백 뒤 안내할 곳 (축제 설정 info_desk, 없으면 이 값)
 
 // 메시지를 사용자에게 그대로 보여 줄 오류. 그 밖의 오류는 "연결이 끊겼어요" 문구로 바꿈
-class ShownError extends Error {}
+// retry=false: 다시 보내도 소용없는 오류. wait: 다시 시도할 수 있을 때까지 남은 초
+class ShownError extends Error {
+  constructor(message, { retry = true, wait = 0 } = {}) {
+    super(message);
+    this.retry = retry;
+    this.wait = wait;
+  }
+}
 
 // ---------- 세션 ----------
 
@@ -291,10 +312,11 @@ async function startScreen(reuse) {
   const data = await openSession(reuse);
   $("messages").replaceChildren();
   addBot(data.festival.welcome || "무엇이든 물어보세요.");
-  for (const m of data.history) {
-    if (m.role === "user") addUser(m.content);
-    else addBot(m.content);
-  }
+  data.history.forEach((m, i) => {
+    if (m.role === "user") return addUser(m.content);
+    const bubble = addBot(m.content);
+    if (m.failed && i === data.history.length - 1) addRetry(bubble, data.history[i - 1]?.content, 1);
+  });
   addChips(data.festival.quick_questions || []);
 }
 
@@ -383,31 +405,70 @@ function tidy(text) {
 
 // ---------- 질문 → 답변 (SSE) ----------
 
-async function ask(question) {
+// failures: 이 질문이 지금까지 실패한 횟수. 1 이상이면 다시 시도라 질문 말풍선을 또 만들지 않음
+async function ask(question, failures = 0) {
   question = question.trim();
   if (!question || busy) return;
   setBusy(true);
-  addUser(question);
+  if (failures) clearFailed();
+  else addUser(question);
+  document.querySelectorAll(".retry").forEach((b) => b.remove());      // 버튼은 마지막 답변에만 둠
   const bubble = addBot("");
   bubble.setAttribute("aria-busy", "true");
+  if (failures) {             // 누른 버튼이 사라졌으므로 초점을 새 답변으로 옮김
+    bubble.tabIndex = -1;
+    bubble.focus({ preventScroll: true });
+  }
   try {
     let res = await postChat(question);
     if (res.status === 400) {
       const err = await res.json();
-      if (err.code !== "invalid_session") throw new ShownError(err.error);
+      if (err.code !== "invalid_session") throw new ShownError(err.error, { retry: false });
       await openSession(false);           // 만료된 대화 → 새 세션으로 한 번 다시 보냄
       res = await postChat(question);
     }
-    if (res.status === 429) throw new ShownError((await res.json()).error);    // 횟수 제한 안내
+    if (res.status === 429) {             // 횟수 제한 안내. 하루 한도처럼 오래 기다려야 하면 버튼을 두지 않음
+      const wait = Number(res.headers.get("Retry-After")) || RETRY_WAIT;
+      throw new ShownError((await res.json()).error, { retry: wait <= 60, wait });
+    }
     if (!res.ok) throw new ShownError("서버 오류가 났어요. 잠시 후 다시 시도해 주세요.");
-    await readAnswer(res, bubble);
+    if (!await readAnswer(res, bubble)) addRetry(bubble, question, failures + 1);
   } catch (e) {
     bubble.querySelector(".text").textContent = e instanceof ShownError
       ? e.message : "연결이 끊겼어요. 잠시 후 다시 시도해 주세요.";
+    if (e.retry !== false) addRetry(bubble, question, failures + 1, e.wait);
   } finally {
     bubble.removeAttribute("aria-busy");
     setBusy(false);
   }
+}
+
+// 실패한 답변에 "다시 시도" 버튼을 붙임. wait 초 동안은 남은 시간을 보여 주고 막아 둠
+function addRetry(bubble, question, failures, wait = 0) {
+  if (!question) return;
+  if (failures > 1) {
+    wait = Math.max(wait, RETRY_WAIT);
+    bubble.append(el("div", "meta", `계속 안 되면 ${infoDesk}에 문의해 주세요.`));
+  }
+  const b = el("button", "retry");
+  b.type = "button";
+  b.addEventListener("click", () => ask(question, failures));
+  const until = Date.now() + wait * 1000;       // 화면이 꺼져 타이머가 늦어져도 맞도록 끝나는 시각으로 셈
+  const tick = () => {
+    const left = Math.ceil((until - Date.now()) / 1000);
+    b.disabled = left > 0;
+    b.textContent = left > 0 ? `${left}초 뒤 다시 시도` : "다시 시도";
+    if (left > 0) setTimeout(() => b.isConnected && tick(), 500);
+  };
+  bubble.append(b);
+  tick();
+  scrollDown();
+}
+
+// 다시 시도할 때 마지막 질문 아래(실패한 답변과 칩)를 지움
+function clearFailed() {
+  const box = $("messages");
+  while (box.lastElementChild && !box.lastElementChild.matches(".msg.user")) box.lastElementChild.remove();
 }
 
 function postChat(question) {
@@ -419,7 +480,7 @@ function postChat(question) {
 }
 
 // SSE 응답 본문을 조금씩 읽어 "event: ...\ndata: ...\n\n" 단위로 나눔 (EventSource 는 POST 를 못 씀)
-// done 없이 스트림이 끝나면 끊김 안내를 덧붙임
+// done 없이 스트림이 끝나면 끊김 안내를 덧붙임. 답변을 다 받았으면 true, 실패한 답변이면 false
 async function readAnswer(res, bubble) {
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -427,6 +488,7 @@ async function readAnswer(res, bubble) {
   let buffer = "";
   let answer = "";
   let finished = false;
+  let failed = false;
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -441,11 +503,13 @@ async function readAnswer(res, bubble) {
         scrollDown();
       } else if (event === "done") {
         finished = true;
+        failed = data.failed;
         showDone(bubble, data);
       }
     }
   }
-  if (!finished) textNode.textContent = tidy(answer) + "\n\n(답변이 중간에 끊겼어요. 다시 물어봐 주세요.)";
+  if (!finished) textNode.textContent = tidy(answer) + "\n\n(답변이 중간에 끊겼어요. 다시 시도해 주세요.)";
+  return finished && !failed;
 }
 
 // SSE 블록 하나 → { event, data }. data 는 JSON 하나 (형식은 chat.py 머리 주석 [2])

@@ -7,6 +7,7 @@ API 키·네트워크가 필요 없음. festivals/ 의 축제를 임시 폴더�
     - 개인정보: /api/chat 으로 보낸 질문·직전 대화·현재 위치가 서버로 나갈 때 가려지는지, 안내팀 번호는 남는지
     - 요청 형식: 인증 헤더, 추론 수준, 답변 길이, gemini-embedding-2 의 용도 표시와 하나씩 보내기
     - 오류: 목록 모양 오류, 깨진 응답, 벡터 수가 다른 응답, 적재 때 429 다시 시도
+    - 다시 시도: 실패한 답변이 직전 대화에 끼지 않는지, 새로고침 화면
     - 다른 서버로 API 키가 나가지 않는지
 진짜 API 확인은 python llm.py.
 """
@@ -66,6 +67,7 @@ os.environ.update(ENV)
 
 from common import ROOT, ask, check, finish, new_session, section, start_app
 
+import chat
 import db
 import ingest
 import llm
@@ -150,7 +152,7 @@ section("오류 처리")
 quota = json.dumps([{"error": {"code": 429, "message": "quota exceeded"}}]).encode()
 replies.append((429, quota))
 text, done, reqs = sent("입장료 있어요?")
-check("임베딩 한도 초과 → 대체 문구, 다시 부르지 않음", len(reqs) == 1 and "문의가 많아" in text and done["chips"], text)
+check("임베딩 한도 초과 → 대체 문구, 다시 부르지 않음", len(reqs) == 1 and text == chat.FALLBACK_TEXT and done["failed"] and done["chips"], text)
 replies.append((429, quota))
 message = fails(lambda: list(llm.chat([{"role": "user", "content": "a"}])))
 check("목록 모양 오류도 읽음", message is not None and "quota exceeded" in message, message)
@@ -165,6 +167,32 @@ llm.EMBED_BATCH = 1
 llm.EMBED_RETRY_WAITS = (0, 0)
 replies.append((429, quota))
 check("적재 때는 한도 초과면 다시 시도", len(llm.embed(["a"], document=True)) == 1)
+
+section("실패한 뒤 다시 시도")
+s = new_session(client)
+sent("화장실 어디 있어요?", s)
+for _ in range(3):
+    replies.append((429, quota))
+    _, done, _ = sent("호수무대", s)
+check("여러 번 실패", done["failed"])
+text, done, reqs = sent("호수무대", s)
+dump = json.dumps(reqs, ensure_ascii=False)
+check("되묻기 대답을 다시 보내도 원래 질문과 이어짐", not done["failed"] and "화장실 어디 있어요? 호수무대" in dump, dump[-300:])
+check("실패 문구는 LLM 에 보내지 않음", chat.FALLBACK_TEXT not in dump)
+shown = client.post("/api/session", json={"session_uuid": s}).get_json()["history"]
+check("새로고침하면 다시 시도한 실패는 안 보임",
+      [m["content"] for m in shown][-2:] == ["호수무대", "안녕하세요"] and len(shown) == 4 and not any(m["failed"] for m in shown), shown)
+replies.append((429, quota))
+sent("입장료 있어요?", s)
+shown = client.post("/api/session", json={"session_uuid": s}).get_json()["history"]
+check("마지막이 실패면 표시가 남음", shown[-1]["failed"] and len(shown) == 6, shown)
+s = new_session(client)
+cut = b"data: " + json.dumps({"choices": [{"delta": {"content": "[즉시답변] 입장료는"}}]}).encode() + b"\n\ndata: {broken\n\n"
+replies += [(200, json.dumps({"data": [{"embedding": vector("a")}]}).encode()), (200, cut)]
+text, done, _ = sent("입장료 있어요?", s)
+check("도중에 끊겨도 failed", done["failed"] and text == "입장료는" + chat.CUT_OFF_TEXT, text)
+_, _, reqs = sent("입장료 있어요?", s)
+check("끊긴 답변은 LLM 에 보내지 않음", "끊겼어요" not in json.dumps(reqs, ensure_ascii=False))
 
 section("API 키가 다른 서버로 나가지 않는지")
 code = "import llm; print(repr(llm.EMBED_API_KEY))"

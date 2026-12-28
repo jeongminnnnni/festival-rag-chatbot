@@ -57,6 +57,7 @@ app.py 의 /api/chat 라우트가 answer() 를 부르고, answer() 가 내보내
         chips             답변 아래 선택 버튼 (위치 되묻기 칩, 대체 문구 때 빠른 질문)
         cache_hit         FAQ 캐시 답변이면 true
         realtime_request  실시간 정보 요청이면 true
+        failed            LLM·임베딩 실패로 끝났으면 true (화면이 "다시 시도" 버튼을 붙임)
 
 [3] 장애·지연 대비
     - LLM 동시 호출은 LLM_MAX_CONCURRENCY(기본 2)건까지. 자리 대기 포함 20초 안에 첫 글자가 안 오거나 도중에
@@ -67,6 +68,9 @@ app.py 의 /api/chat 라우트가 answer() 를 부르고, answer() 가 내보내
     - 안전 라우터는 임베딩·LLM 을 쓰지 않으므로 서버 장애 중에도 동작함
     - 빠른 질문을 어드민 FAQ 캐시에도 등록해 두면 LLM 이 느리거나 멈췄을 때 칩을 눌러도 FAQ 로 바로 답함
       (질문 임베딩이 필요하므로 임베딩 서버는 살아 있어야 함)
+    - 위 세 경우 모두 done 의 failed=true → 화면에 "다시 시도" 버튼. 누르면 같은 질문을 새 질문처럼 다시 보냄
+      (횟수 제한에도 셈). 서버는 저절로 다시 부르지 않음: 한도 초과(429)일 때 요청만 늘어남
+    - 실패한 답변과 그 질문은 다음 질문의 직전 대화에서 뺌 (_history)
     - 대체 문구로 끝난 답변은 handling_type=null 로 로그에 남음
     - 프롬프트 길이 상한(문맥 길이 대비): llm.py 머리 주석 [3-1]
 
@@ -90,9 +94,8 @@ import router
 # LLM 에 넘길 직전 대화 턴 수 (질문+답변 = 1턴). 프롬프트 상한(llm.py 머리 주석 [3-1]) 때문에 짧게
 # NOTE: 2 보다 줄이면 두 단계 위치 되묻기 뒤 원래 질문(4칸 앞)을 못 찾음 (location.asked_back)
 HISTORY_TURNS = 2
-FALLBACK_TEXT = ("지금 문의가 많아 답변이 늦어지고 있어요. "
-                 "아래 자주 묻는 질문을 눌러 보시거나 잠시 후 다시 물어봐 주세요.")
-CUT_OFF_TEXT = "\n\n(답변이 중간에 끊겼어요. 잠시 후 다시 물어봐 주세요.)"
+FALLBACK_TEXT = "답변을 가져오지 못했어요. 잠시 후 다시 시도해 주세요."
+CUT_OFF_TEXT = "\n\n(답변이 중간에 끊겼어요. 다시 시도해 주세요.)"
 
 log = logging.getLogger(__name__)
 
@@ -111,7 +114,7 @@ def answer(session: dict, festival: dict, question: str) -> Iterator[str]:
     """
     started = time.monotonic()
     sid, fid = session["session_uuid"], festival["id"]
-    history = db.recent_turns(sid, HISTORY_TURNS)       # 이번 질문을 저장하기 전에 읽음
+    history = _history(sid)       # 이번 질문을 저장하기 전에 읽음
     db.add_message(sid, fid, "user", question)
 
     # 위치 되묻기 직후의 대답이면 원래 질문과 합쳐 분류·검색·생성 ("화장실 어디예요?" + "무대 앞")
@@ -176,7 +179,43 @@ def answer(session: dict, festival: dict, question: str) -> Iterator[str]:
         "chips": plan["chips"],
         "cache_hit": plan["cache_hit"],
         "realtime_request": plan["realtime_request"],
+        "failed": _failed(text),
     })
+
+
+def _failed(text: str) -> bool:
+    """LLM·임베딩 실패로 끝난 답변인지 (로그에 남은 글로도 판단할 수 있게 문구로 가림)."""
+    return text == FALLBACK_TEXT or text.endswith(CUT_OFF_TEXT)
+
+
+def _history(sid: str) -> list[dict]:
+    """LLM 에 넘기고 위치 되묻기를 판단할 직전 대화 (HISTORY_TURNS 턴).
+
+    실패한 답변과 그 질문, 연결이 끊겨 답변이 없는 질문은 뺌. 그대로 두면 다시 시도할 때 실패 문구가 직전 답변이 되어
+    위치 되묻기의 대답("호수무대")이 원래 질문과 이어지지 않음.
+    """
+    rows = db.recent_turns(sid, HISTORY_TURNS + 5)      # 실패가 이어져도 그 앞의 대화를 찾을 만큼
+    turns = [(q, a) for q, a in zip(rows, rows[1:])
+             if q["role"] == "user" and a["role"] == "assistant" and not _failed(a["content"])]
+    return [m for turn in turns[-HISTORY_TURNS:] for m in turn]
+
+
+def shown_history(sid: str, turns: int) -> list[dict]:
+    """새로고침 때 화면에 다시 그릴 대화. 다시 시도한 실패 답변은 화면에서처럼 빼고, 남은 실패 답변에는 failed 를 붙임.
+
+    Args:
+        sid: 세션 UUID
+        turns: 읽을 턴 수
+    Returns:
+        [{"role", "content", "failed"}], 오래된 것부터
+    """
+    shown = []
+    for row in db.recent_turns(sid, turns):
+        if (row["role"] == "user" and len(shown) >= 2 and shown[-1]["failed"]
+                and shown[-2]["content"] == row["content"]):
+            del shown[-2:]
+        shown.append({**row, "failed": row["role"] == "assistant" and _failed(row["content"])})
+    return shown
 
 
 def _plan(sid: str, festival: dict, query: str, history: list[dict], current_location: str | None,
