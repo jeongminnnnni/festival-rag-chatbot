@@ -1,0 +1,52 @@
+{
+  "_note": "데모용 가상 축제. 전화번호(000)와 example.com 주소는 자리만 채운 값이라 실제로 연결되지 않음",
+  "id": "spring-fest",
+  "name": "2027 달빛호수 봄꽃축제",
+  "short_name": "달빛호수 봄꽃축제",
+  "period": { "start": "2027-04-09", "end": "2027-04-11" },
+  "welcome": "안녕하세요! 달빛호수 봄꽃축제 안내 챗봇이에요. 공연, 체험, 주차, 편의시설을 물어보세요.",
+  "quick_questions": [
+    "토요일 공연 뭐 있어요?",
+    "보물찾기 체험 몇 시에 해요?",
+    "주차장 어디예요?",
+    "화장실 어디 있어요?",
+    "셔틀버스 있나요?"
+  ],
+  "help_desk": "가까운 안전요원이나 중앙광장 운영본부",
+  "info_desk": "중앙광장 종합안내소",
+  "staff_contact": { "label": "안내팀", "phone": "02-000-0000" },
+  "emergency_contacts": [
+    { "label": "응급·화재", "phone": "119" },
+    { "label": "경찰", "phone": "112" }
+  ],
+  "page_links": {
+    "home": "https://example.com/spring-fest",
+    "행사기본정보": "https://example.com/spring-fest/about",
+    "프로그램·공연": "https://example.com/spring-fest/program",
+    "부스·존": "https://example.com/spring-fest/booth",
+    "편의시설": "https://example.com/spring-fest/facility",
+    "교통·주차": "https://example.com/spring-fest/parking",
+    "운영·안전": "https://example.com/spring-fest/safety"
+  },
+  "link_labels": {
+    "교통·주차": "교통·주차 안내 보기"
+  },
+  "notices": [],
+  "prompt_notes": [
+    "무대 공연과 불꽃놀이 일정을 안내할 때는 날씨에 따라 바뀔 수 있다고 짧게 덧붙인다."
+  ],
+  "location": {
+    "ask_where": "지금 어디 계세요? 가까운 곳을 골라 주시거나 보이는 시설을 말씀해 주세요.",
+    "where_chips": ["정문", "중앙광장", "호수무대", "체험존", "먹거리장터", "잘 모르겠어요"],
+    "ask_parking": "어느 쪽에서 오세요? 오시는 방향에 맞는 주차장을 알려드릴게요.",
+    "parking_chips": ["시청 방면에서 와요", "고속도로 방면에서 와요", "교통약자와 함께 와요", "잘 모르겠어요"],
+    "landmarks": [
+      "정문", "동문", "중앙광장", "광장", "호수무대", "무대", "체험존", "먹거리장터", "장터", "벚꽃길",
+      "종합안내소", "안내소", "운영본부", "본부",
+      "제1주차장", "제2주차장", "제3주차장", "1주차장", "2주차장", "3주차장", "시민운동장"
+    ],
+    "default_origin": "정문",
+    "route_anywhere": "행사장 안",
+    "route_ignore_words": ["방면", "쪽"]
+  }
+}
