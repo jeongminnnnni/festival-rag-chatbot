@@ -42,5 +42,5 @@ services:
         value: "0.92"
       - key: RATE_DAILY_TOTAL         # Gemini 무료 하루 한도보다 낮게 맞춤
         value: "300"
-      - key: PROXY_COUNT              # 임시값. 배포 뒤 /api/admin/status 의 proxy_hops 를 보고 맞춤 (app.py 머리 주석 [6-1])
-        value: "5"
+      - key: PROXY_COUNT              # 배포한 주소에서 잰 proxy_hops 값. 크게 두면 IP 를 속일 수 있음 (app.py 머리 주석 [6-1])
+        value: "3"
