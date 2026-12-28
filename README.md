@@ -14,7 +14,7 @@
 - [x] 가상 축제 데이터 `spring-fest` (`data/{id}/{id}_kb.md`, `festivals/{id}.json`, `festivals/{id}_location.md`)
 - [ ] 두 번째 가상 축제 `harbor-fest` (`tests/test_admin.py` 에 필요)
 - [x] Gemini API 연동 코드
-- [ ] 실제 키로 답변 품질·`FAQ_THRESHOLD` 확인
+- [x] 실제 키로 답변·`FAQ_THRESHOLD` 확인 (예시 질문 기준)
 - [x] LLM 전송 전 개인정보 마스킹 (전화·주민·카드·차량번호, 이메일)
 
 ## 실행
@@ -39,6 +39,7 @@ LLM_MODEL=gemini-3.5-flash-lite
 LLM_MAX_TOKENS=2048
 EMBED_MODE=openai
 EMBED_MODEL=gemini-embedding-2
+FAQ_THRESHOLD=0.92
 ```
 
 ```bash

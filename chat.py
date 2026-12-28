@@ -137,7 +137,7 @@ def answer(session: dict, festival: dict, question: str) -> Iterator[str]:
         text, handling_type = "", None
         try:
             handling_type, pieces = rag.split_handling_tag(llm.chat(plan["messages"]))
-            for piece in pieces:
+            for piece in rag.strip_source_tags(pieces):
                 if not text:
                     piece = piece.lstrip()      # 처리 유형 표시 뒤 공백
                 if piece:

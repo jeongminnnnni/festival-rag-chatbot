@@ -48,14 +48,18 @@ import json
 import logging
 import math
 import os
+import ssl
 import sys
 import threading
 import time
 from typing import Iterator
 
+import certifi
 import requests
 from dotenv import load_dotenv
+from requests.adapters import HTTPAdapter
 from urllib3.exceptions import ReadTimeoutError
+from urllib3.util.retry import Retry
 
 load_dotenv()
 
@@ -86,6 +90,30 @@ EMBED_BATCH = 1 if EMBED_MODEL.startswith("gemini-embedding-2") else 32     # �
 EMBED_RETRY_WAITS = (5, 10, 20, 40)     # 적재 때 429·503 이면 기다렸다 다시 부르는 간격(초). 분당 한도가 풀릴 만큼
 EMBED_TIMEOUT = 60        # 임베딩 요청 1번의 타임아웃(초)
 MOCK_DIM = 256            # mock 벡터 차원
+
+
+class _Adapter(HTTPAdapter):
+    """인증서 목록을 메모리에서 한 번만 읽어 모든 연결에 쓰는 어댑터. 검증은 requests 기본과 같게 함.
+
+    requests 는 서버에 접속한 뒤 연결마다 인증서 파일을 다시 읽음. 파일 읽기가 느린 PC(윈도에서 1~2초, 동시 5개면 10초)에서는
+    기다리던 서버가 먼저 끊어 SSLEOFError 가 남.
+    """
+
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, ssl_context=ssl.create_default_context(cadata=certifi.contents()), **kwargs)
+
+    def cert_verify(self, conn, url, verify, cert):
+        super().cert_verify(conn, url, verify, cert)
+        if verify is True:              # 기본 목록은 위 ssl_context 에 이미 있음. REQUESTS_CA_BUNDLE 등으로 정한 파일은 그대로 읽음
+            conn.ca_certs = None
+
+
+# 연결을 재사용함. 외부 API 는 새로 연결할 때마다 몇 초씩 걸릴 수 있음 (질문 하나에 임베딩·답변 두 번 부름)
+# 연결을 맺다 실패하면(TLS 끊김 등) 한 번만 다시 함. 요청을 보낸 뒤의 실패는 다시 보내지 않음 (read=False)
+_http = requests.Session()
+for _scheme in ("https://", "http://"):
+    _http.mount(_scheme, _Adapter(pool_maxsize=16, max_retries=Retry(
+        total=1, connect=1, other=1, read=False, status=0, redirect=0, allowed_methods=None, backoff_factor=0.3)))
 
 _llm_slots = threading.BoundedSemaphore(LLM_MAX_CONCURRENCY)
 log = logging.getLogger(__name__)
@@ -189,7 +217,7 @@ def _server_chat(messages: list[dict], deadline: float) -> Iterator[str]:
 
     wait = max(deadline - time.monotonic(), 1)
     try:
-        r = requests.post(f"{url}/chat/completions", json=payload, stream=True,
+        r = _http.post(f"{url}/chat/completions", json=payload, stream=True,
                           headers=_headers(LLM_API_KEY),
                           timeout=(5, wait))          # (연결, 응답 대기)
     except requests.Timeout as e:
@@ -284,7 +312,7 @@ def embed(texts: list[str], document: bool = False) -> list[list[float]]:
         batch = [_embed_text(t, document) for t in texts[i:i + EMBED_BATCH]]
         for wait in (*(EMBED_RETRY_WAITS if document else ()), None):
             try:
-                r = requests.post(f"{EMBED_BASE_URL}/embeddings",
+                r = _http.post(f"{EMBED_BASE_URL}/embeddings",
                                   json={"model": EMBED_MODEL, "input": batch},
                                   headers=_headers(EMBED_API_KEY), timeout=EMBED_TIMEOUT)
             except requests.RequestException as e:

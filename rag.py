@@ -88,7 +88,7 @@ from chromadb.errors import NotFoundError
 import db
 import llm
 import location
-from ingest import chroma_client
+from ingest import chroma_client, confidence_of
 
 RRF_K = 60          # Reciprocal Rank Fusion 상수 (널리 쓰는 기본값)
 CANDIDATES = 10     # BM25·벡터 각각에서 가져올 후보 수
@@ -310,7 +310,7 @@ SYSTEM_PROMPT = """너는 「{name}」 방문객의 문의에 답하는 안내 �
    - [운영 기준, …]: 운영 측이 정한 최신 기준이다. 그대로 안내하고, 다른 근거와 다르면 운영 기준을 우선한다.
    - [추정, …], "판독 불확실": "~로 보여요"처럼 말하고 현장에서 확인하도록 권한다.
    - [기획안에 없음]: 그 내용은 답하지 않고 {contact}에 문의하도록 한다.
-   - [불일치]: 단정하지 말고 일정이 바뀔 수 있다고 알린 뒤 {info_desk}에서 확인하도록 권한다.
+   - [불일치]: 어느 하나로 단정하지 말고, 다르게 적힌 내용을 모두 알려 주며(쪽 번호·문서 이름은 빼고) 바뀔 수 있다고 한 뒤 {info_desk}에서 확인하도록 권한다.
 3. 요일이나 "오늘·내일·주말"로 물으면 위 축제 날짜 중 해당하는 날로 답한다. "언제"를 물으면 날짜(요일)와 시간을 함께 말한다.
 4. 대기 시간, 혼잡도, 주차 여유, 매진 여부 같은 실시간 정보는 "실시간 정보는 아직 제공하지 않아요"라고 먼저 밝히고, 운영 시간·위치 같은 고정 정보와 현장 안내 경로를 대신 알려 준다.
    단 아래 [이번 질문]에 다른 지시가 있으면 그 지시를 따른다.
@@ -465,6 +465,41 @@ def split_handling_tag(pieces: Iterator[str]) -> tuple[str, Iterator[str]]:
     if m:
         return m.group(1), itertools.chain([head[m.end():]], pieces)
     return "즉시답변", itertools.chain([head], pieces)
+
+
+def strip_source_tags(pieces: Iterator[str]) -> Iterator[str]:
+    """답변에 섞여 나온 신뢰도 태그([불일치], [원문, p6] 등)를 뺌. 프롬프트로 막아도 모델이 가끔 그대로 씀.
+
+    '[' 부터 ']' 까지 모아서 신뢰도 태그면 버리고, 아니면([전화번호] 등) 그대로 내보냄.
+
+    Args:
+        pieces: 처리 유형 표시를 뗀 답변 조각 (split_handling_tag 결과)
+    Yields:
+        태그를 뺀 답변 조각
+    """
+    held = ""               # 아직 태그인지 모르는 글 ('[' 로 시작)
+    skip_space = False      # 태그를 뺀 자리에 빈칸이 두 개 남지 않게
+    for piece in pieces:
+        out = ""
+        for ch in piece:
+            if held:
+                held += ch
+                if ch == "]":
+                    if confidence_of(held[1:-1]):
+                        skip_space = True
+                    else:
+                        out += held
+                    held = ""
+                elif len(held) > 40:        # 태그치고 너무 길면 보통 글
+                    out, held = out + held, ""
+            elif ch == "[":
+                held = ch
+            elif not (skip_space and ch == " "):
+                out, skip_space = out + ch, False
+        if out:
+            yield out
+    if held:
+        yield held
 
 
 def main() -> None:

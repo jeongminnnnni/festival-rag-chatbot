@@ -20,14 +20,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 seen = []           # 가짜 서버가 받은 요청 (경로, 인증 헤더, 본문)
+ports = set()       # 요청이 온 연결 (연결마다 포트가 다름)
 replies = []        # 다음 응답을 바꿀 때 (상태 코드, 본문 bytes). 비면 정상 응답
 
 
 class FakeAPI(BaseHTTPRequestHandler):
     """OpenAI 호환 서버 흉내."""
+    protocol_version = "HTTP/1.1"       # 연결 재사용
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        ports.add(self.client_address[1])
         seen.append((self.path, self.headers.get("Authorization"), body))
         if replies:
             status, data = replies.pop(0)
@@ -66,6 +69,7 @@ from common import ROOT, ask, check, finish, new_session, section, start_app
 import db
 import ingest
 import llm
+import rag
 
 # ChromaDB 가 파일을 잡고 있어 윈도에서는 바로 못 지울 수 있음
 _chroma = tempfile.TemporaryDirectory(prefix="chatbot-chroma-", ignore_cleanup_errors=True)
@@ -129,6 +133,18 @@ check("추론 수준·답변 길이", (chat_body.get("reasoning_effort"), chat_b
 check("질문 임베딩의 용도 표시", reqs[0][2]["input"] == ["task: search result | query: 입장료 있어요?"], reqs[0][2]["input"])
 check("적재는 문서로, 한 번에 하나씩", all(len(r[2]["input"]) == 1 and r[2]["input"][0].startswith("title: none | text: ")
                                  for r in ingest_requests))
+
+check("연결을 재사용", len(ports) == 1, len(ports))
+
+section("답변에 섞인 신뢰도 태그 빼기")
+for pieces, expected in [
+    (["[불일", "치] 조명은 ", "바뀔 수 있어요."], "조명은 바뀔 수 있어요."),
+    (["매일 10시", " [원문, p2]", " 시작해요."], "매일 10시 시작해요."),
+    (["번호는 [전화", "번호] 예요."], "번호는 [전화번호] 예요."),
+    (["괄호가 [안 닫힘"], "괄호가 [안 닫힘"),
+]:
+    got = "".join(rag.strip_source_tags(iter(pieces)))
+    check("".join(pieces), got == expected, got)
 
 section("오류 처리")
 quota = json.dumps([{"error": {"code": 429, "message": "quota exceeded"}}]).encode()
