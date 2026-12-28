@@ -4,6 +4,7 @@
   "name": "2027 달빛호수 봄꽃축제",
   "short_name": "달빛호수 봄꽃축제",
   "period": { "start": "2027-04-09", "end": "2027-04-11" },
+  "logo": "/static/logos/chatbot.svg",
   "welcome": "안녕하세요! 달빛호수 봄꽃축제 안내 챗봇이에요. 공연, 체험, 주차, 편의시설을 물어보세요.",
   "quick_questions": [
     "토요일 공연 뭐 있어요?",

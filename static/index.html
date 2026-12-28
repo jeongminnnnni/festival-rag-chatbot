@@ -114,9 +114,10 @@
     box-shadow: var(--shadow);
   }
   .bar { display: flex; align-items: center; gap: 10px; }
-  #festival-logo { height: 28px; }
+  #festival-logo { height: 40px; }
   .bar h1 { flex: 1; margin: 0; font-size: 16px; font-weight: 700; color: var(--text); }
   .bar button {
+    margin-left: auto;      /* 로고만 있을 때도 오른쪽 끝에 둠 */
     border-radius: 999px;
     background: var(--fill); color: var(--text);
     padding: 6px 12px; font-size: 13px;
@@ -311,9 +312,9 @@ function applyFestival(f) {
   if (f.logo) {
     $("festival-logo").src = f.logo;
     $("festival-logo").alt = name;
-    $("festival-logo").hidden = false;
-    $("title").hidden = true;
   }
+  $("festival-logo").hidden = !f.logo;      // 로고가 없는 축제로 바뀌면 다시 이름을 보여 줌
+  $("title").hidden = Boolean(f.logo);
   // 연락처는 보여 주기만 함 (눌러도 전화 앱·다른 페이지로 넘어가지 않게 링크를 걸지 않음). 번호가 빈 항목은 뺌
   const contacts = [f.staff_contact, ...(f.emergency_contacts || [])].filter((c) => c && c.phone);
   $("contact-list").replaceChildren(...contacts.map((c) => {
